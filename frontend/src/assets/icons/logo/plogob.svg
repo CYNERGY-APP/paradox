@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320" role="img" aria-labelledby="title">
+  <title id="title">Paradox — impossible loop</title>
+  <g fill="#000000">
+    <path d="M77 43L59 49L59 181L214 124L198 118L101 154L77 163Z"/>
+    <path d="M59 185L59 257L77 277L95 271L95 184L257 124L103 67L103 79L198 114L225 124Z"/>
+    <path d="M261 121L261 109L81 43L81 157L99 150L99 80L99 61Z"/>
+  </g>
+</svg>

@@ -1,0 +1,9 @@
+/* App-wide adjustments to Vuetify defaults. The extra .v-overlay-container keeps these ahead of
+   Vuetify's component styles, which load on demand and could otherwise come later. */
+
+/* Compact tooltips. 11px is the smallest text that stays readable. */
+.v-overlay-container .v-tooltip > .v-overlay__content {
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.35;
+}
