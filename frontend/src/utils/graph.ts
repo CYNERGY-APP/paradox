@@ -28,11 +28,15 @@ const RELATION_LABELS: Record<string, string> = {
   unless: 'exception',
   link: 'links to',
   mention: 'mentions',
+  external: 'refers to, not in this project',
 }
 
+// Edges between files, including references to files that are not in the project.
+const FILE_REFERENCE_TYPES = ['link', 'mention', 'external']
 const REVERSE_RELATION_LABELS: Record<string, string> = {
   link: 'linked from',
   mention: 'mentioned by',
+  external: 'referred to by',
 }
 
 export const isTermType = (type: string) => type === 'action' || type === 'predicate'
@@ -44,7 +48,7 @@ export function humanize(identifier: string): string {
 /** Paths and headings are shown as written; extracted identifiers are made readable. */
 export function displayLabel(node: NodeData): string {
   const label = String(node.label ?? '')
-  return node.type === 'document' || node.type === 'section' ? label : humanize(label)
+  return ['document', 'section', 'reference', 'external'].includes(node.type) ? label : humanize(label)
 }
 
 export function sourceLocation(node: NodeData): string {
@@ -96,6 +100,12 @@ export function termUsers(elements: GraphElements, directives: Map<string, NodeD
 }
 
 export const documentOf = (directive: NodeData) => `doc:${directive.document_id}`
+
+/** The database ID inside a `doc:<id>` node ID, or null for any other node. */
+export function documentNumber(nodeId: string): number | null {
+  const match = /^doc:(\d+)$/.exec(nodeId)
+  return match ? Number(match[1]) : null
+}
 
 export function connectionStats(elements: GraphElements, hidden: Modality[] = []): ConnectionStats {
   const directives = visibleDirectives(elements, hidden)
@@ -238,16 +248,20 @@ export function nodeLinks(elements: GraphElements, node: NodeData): LinkGroup | 
     }
   }
 
-  if (node.type === 'document') {
+  if (node.type === 'document' || node.type === 'external') {
     const items = edges
-      .filter((edge) => (edge.type === 'link' || edge.type === 'mention') && (edge.source === node.id || edge.target === node.id))
+      .filter((edge) => FILE_REFERENCE_TYPES.includes(edge.type) && (edge.source === node.id || edge.target === node.id))
       .flatMap((edge) => {
         const outgoing = edge.source === node.id
         const other = nodes.get(String(outgoing ? edge.target : edge.source))
         const relation = outgoing ? RELATION_LABELS[edge.type] : REVERSE_RELATION_LABELS[edge.type]
-        return describe(other, `${relation} · line ${edge.line}`)
+        // The flow view stores the sentence that makes the reference.
+        const sentence = edge.text ? ` · ${edge.text}` : ''
+        return describe(other, `${relation} · line ${edge.line}${sentence}`)
       })
-    return { heading: 'File links', empty: 'No links to or from this file.', items }
+    return node.type === 'external'
+      ? { heading: 'Referred to by', empty: 'No file refers to it.', items }
+      : { heading: 'File links', empty: 'No links to or from this file.', items }
   }
 
   return null

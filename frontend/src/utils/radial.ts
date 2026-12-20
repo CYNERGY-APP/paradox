@@ -47,7 +47,7 @@ const MAX_DOT_RADIUS = 6.5
 export interface RadialGroup {
   id: string
   name: string
-  /** Full folder path to drill into; null for the files that sit directly in the shown folder. */
+  /** Folder path to drill into (see folderContains); null when it is the only group shown. */
   path: string | null
   label: string
   title: string
@@ -188,7 +188,33 @@ function groupLabel(name: string, files: number, directives: number, arcLength: 
   return candidates.find((text) => text.length * GROUP_CHAR_PX <= arcLength) ?? ''
 }
 
-/** Folder paths ("skills", "skills/review") that contain at least one document. */
+// A folder path ending in this segment means only the files directly in that folder, not in its
+// subfolders: "." is the top-level files, "skills/." the files directly in skills.
+const DIRECT_SEGMENT = '.'
+
+export const isDirect = (folder: string) => folder.split('/').pop() === DIRECT_SEGMENT
+const directFilesOf = (folder: string) => (folder ? `${folder}/${DIRECT_SEGMENT}` : DIRECT_SEGMENT)
+/** The real folder a folder path points into, without the direct-files marker. */
+export const baseFolder = (folder: string) => (isDirect(folder) ? folder.split('/').slice(0, -1).join('/') : folder)
+
+/** Whether a file path is shown when the overview is limited to `folder` ('' for every file). */
+export function folderContains(folder: string, path: string): boolean {
+  const base = baseFolder(folder)
+  const prefix = base ? `${base}/` : ''
+  if (!path.startsWith(prefix)) return false
+  return !isDirect(folder) || !path.slice(prefix.length).includes('/')
+}
+
+/** The breadcrumb and heading text for one segment of a folder path. */
+export const folderSegmentName = (segment: string) => (segment === DIRECT_SEGMENT ? 'top level' : segment)
+
+/** The folder path shown as text, for example "skills · top level". */
+export const folderDisplayName = (folder: string) => folder.split('/').map(folderSegmentName).join(' · ')
+
+/**
+ * Folder paths ("skills", "skills/review") that contain at least one document, plus the
+ * direct-files path of every folder (and of the root) that holds files of its own.
+ */
 export function documentFolders(elements: GraphElements): Set<string> {
   const folders = new Set<string>()
   elements.nodes
@@ -196,6 +222,7 @@ export function documentFolders(elements: GraphElements): Set<string> {
     .forEach(({ data }) => {
       const parts = String(data.label).split('/').slice(0, -1)
       parts.forEach((_, i) => folders.add(parts.slice(0, i + 1).join('/')))
+      folders.add(directFilesOf(parts.join('/')))
     })
   return folders
 }
@@ -210,9 +237,10 @@ export function radialLayout(
   size: { width: number; height: number },
   folder = '',
 ): RadialLayout {
-  const prefix = folder ? `${folder}/` : ''
+  const base = baseFolder(folder)
+  const prefix = base ? `${base}/` : ''
   const documents = elements.nodes
-    .filter(({ data }) => data.type === 'document' && String(data.label).startsWith(prefix))
+    .filter(({ data }) => data.type === 'document' && folderContains(folder, String(data.label)))
     .map(({ data }) => data)
   const inScope = new Set(documents.map((doc) => doc.id))
   const directives = new Map(
@@ -307,7 +335,7 @@ export function radialLayout(
     height: size.height,
     center: { x: size.width / 2, y: size.height / 2 },
     guideRadii: [spokeStart, (spokeStart + spokeEnd) / 2, spokeEnd],
-    groups: buildGroups(files, spans, groupInner, prefix),
+    groups: buildGroups(files, spans, groupInner, base),
     files,
     dots,
     spokes,
@@ -316,13 +344,18 @@ export function radialLayout(
   }
 }
 
-function buildGroups(files: RadialFile[], spans: Map<string, Span>, innerRadius: number, prefix: string): RadialGroup[] {
+function buildGroups(files: RadialFile[], spans: Map<string, Span>, innerRadius: number, base: string): RadialGroup[] {
   const band = arc<Span>()
     .innerRadius(innerRadius)
     .outerRadius(innerRadius + GROUP_BAND_PX)
     .startAngle((d) => d.start)
     .endAngle((d) => d.end)
   const names = [...new Set(files.map((file) => file.group))]
+  // Opening the only group would show the same files again, so it is not a link.
+  const pathOf = (name: string) => {
+    if (names.length < 2) return null
+    return name === TOP_LEVEL_GROUP ? directFilesOf(base) : `${base ? `${base}/` : ''}${name}`
+  }
   return names.map((name) => {
     const members = files.filter((file) => file.group === name)
     const span = { start: spans.get(members[0].id)!.start, end: spans.get(members[members.length - 1].id)!.end }
@@ -330,9 +363,9 @@ function buildGroups(files: RadialFile[], spans: Map<string, Span>, innerRadius:
     const directives = members.reduce((sum, file) => sum + file.count, 0)
     const textRadius = innerRadius + GROUP_BAND_PX + GROUP_TEXT_GAP_PX
     return {
-      id: `group:${prefix}${name}`,
+      id: `group:${base}/${name}`,
       name,
-      path: name === TOP_LEVEL_GROUP ? null : `${prefix}${name}`,
+      path: pathOf(name),
       label: groupLabel(name, members.length, directives, (span.end - span.start) * textRadius),
       title: `${name}: ${members.length} files, ${directives} directives`,
       kind: kinds.size === 1 ? [...kinds][0] : null,

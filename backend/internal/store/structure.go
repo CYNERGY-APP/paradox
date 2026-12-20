@@ -13,6 +13,7 @@ const (
 	documentSummaryColumns = `id, analysis_id, path, kind, title, content_hash, line_count, metadata`
 	sectionColumns         = `id, analysis_id, document_id, parent_id, heading, level, line_start, line_end, content, extraction_error`
 	linkColumns            = `id, analysis_id, source_document_id, target_document_id, kind, line`
+	externalColumns        = `id, analysis_id, source_document_id, target_key, target_name, target_kind, target_path, line`
 )
 
 // SaveStructure persists parsed documents, their sections and links in one transaction.
@@ -31,7 +32,11 @@ func (s *Store) SaveStructure(ctx context.Context, analysisID int64, parsed []do
 			structure.Sections = append(structure.Sections, sections...)
 		}
 		links, err := insertLinks(ctx, tx, analysisID, parsed, documentIDs)
+		if err != nil {
+			return err
+		}
 		structure.Links = links
+		structure.External, err = insertExternalReferences(ctx, tx, analysisID, parsed, documentIDs)
 		return err
 	})
 	if err != nil {
@@ -127,6 +132,41 @@ func insertLinks(ctx context.Context, tx *sql.Tx, analysisID int64, parsed []dom
 	return links, nil
 }
 
+func insertExternalReferences(ctx context.Context, tx *sql.Tx, analysisID int64, parsed []domain.ParsedDocument,
+	documentIDs map[string]int64) ([]domain.ExternalReference, error) {
+	statement, err := tx.PrepareContext(ctx,
+		`INSERT INTO external_references (analysis_id, source_document_id, target_key, target_name, target_kind, target_path, line)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return nil, fmt.Errorf("prepare external reference insert: %w", err)
+	}
+	defer statement.Close()
+	references := []domain.ExternalReference{}
+	for _, parsedDocument := range parsed {
+		for _, external := range parsedDocument.External {
+			reference := domain.ExternalReference{
+				AnalysisID:       analysisID,
+				SourceDocumentID: documentIDs[parsedDocument.Document.Path],
+				Key:              external.Key,
+				Name:             external.Name,
+				Kind:             external.Kind,
+				Path:             external.Path,
+				Line:             external.Line,
+			}
+			result, err := statement.ExecContext(ctx, reference.AnalysisID, reference.SourceDocumentID, reference.Key,
+				reference.Name, reference.Kind, reference.Path, reference.Line)
+			if err != nil {
+				return nil, fmt.Errorf("insert external reference %s -> %s: %w", parsedDocument.Document.Path, external.Path, err)
+			}
+			if reference.ID, err = result.LastInsertId(); err != nil {
+				return nil, fmt.Errorf("read external reference id: %w", err)
+			}
+			references = append(references, reference)
+		}
+	}
+	return references, nil
+}
+
 func (s *Store) SetSectionError(ctx context.Context, sectionID int64, message string) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE sections SET extraction_error = ? WHERE id = ?`, message, sectionID); err != nil {
 		return fmt.Errorf("set section %d error: %w", sectionID, err)
@@ -148,7 +188,11 @@ func (s *Store) LoadStructure(ctx context.Context, analysisID int64) (domain.Str
 	if err != nil {
 		return domain.Structure{}, err
 	}
-	return domain.Structure{Documents: documents, Sections: sections, Links: links}, nil
+	external, err := s.listExternalReferences(ctx, analysisID)
+	if err != nil {
+		return domain.Structure{}, err
+	}
+	return domain.Structure{Documents: documents, Sections: sections, Links: links, External: external}, nil
 }
 
 // GetDocument returns one document including its full content.
@@ -234,4 +278,23 @@ func (s *Store) listLinks(ctx context.Context, analysisID int64) ([]domain.Docum
 		links = append(links, link)
 	}
 	return links, rows.Err()
+}
+
+func (s *Store) listExternalReferences(ctx context.Context, analysisID int64) ([]domain.ExternalReference, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+externalColumns+` FROM external_references WHERE analysis_id = ? ORDER BY id`, analysisID)
+	if err != nil {
+		return nil, fmt.Errorf("list external references: %w", err)
+	}
+	defer rows.Close()
+	references := []domain.ExternalReference{}
+	for rows.Next() {
+		var reference domain.ExternalReference
+		if err := rows.Scan(&reference.ID, &reference.AnalysisID, &reference.SourceDocumentID, &reference.Key,
+			&reference.Name, &reference.Kind, &reference.Path, &reference.Line); err != nil {
+			return nil, fmt.Errorf("scan external reference: %w", err)
+		}
+		references = append(references, reference)
+	}
+	return references, rows.Err()
 }

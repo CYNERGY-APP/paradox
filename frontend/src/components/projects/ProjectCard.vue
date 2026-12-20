@@ -3,15 +3,22 @@
     <v-card-item class="card-header">
       <v-card-title class="card-title">{{ project.name }}</v-card-title>
       <v-card-subtitle class="path-row">
-        <span class="path" :title="project.root_path">{{ shortenPath(project.root_path) }}</span>
+        <template v-if="repository">
+          <v-icon icon="lottie:github" :size="ICON_SIZE.outline" aria-hidden="true" />
+          <span class="path" :title="repository.url">{{ displayUrl(repository.url) }}</span>
+        </template>
+        <span v-else class="path" :title="project.root_path">{{ shortenPath(project.root_path) }}</span>
         <IconButton
           :icon="copied ? 'lottie:check' : 'mdi-content-copy'"
-          :label="copied ? 'Copied' : 'Copy full path'"
+          :label="copied ? 'Copied' : repository ? 'Copy repository URL' : 'Copy full path'"
           :icon-size="ICON_SIZE.outline"
           size="x-small"
-          @click="copyPath"
+          @click="copyLocation"
         />
-        <span class="sr-only" aria-live="polite">{{ copied ? 'Path copied' : '' }}</span>
+        <span class="sr-only" aria-live="polite">{{ copied ? `${repository ? 'URL' : 'Path'} copied` : '' }}</span>
+        <span v-if="repository" class="sync-info" :title="`Commit ${repository.commit}`">
+          {{ repository.branch }} · {{ shortCommit(repository.commit) }} · downloaded {{ formatDate(repository.synced_at) }}
+        </span>
       </v-card-subtitle>
       <template #append>
         <div class="d-flex align-center ga-1">
@@ -19,6 +26,14 @@
             <template #prepend><v-icon icon="lottie:play" :size="ICON_SIZE.button" /></template>
             Run analysis
           </v-btn>
+          <IconButton
+            v-if="repository"
+            icon="lottie:file-refresh"
+            :label="running ? 'Wait for the running analysis to finish before redownloading' : 'Redownload repository'"
+            :icon-size="ICON_SIZE.control"
+            :disabled="running"
+            @click="redownloadOpen = true"
+          />
           <IconButton
             icon="lottie:pencil"
             label="Rename project"
@@ -65,12 +80,30 @@
             <td>{{ analysis.id }}</td>
             <td>
               <AnalysisStatusChip :analysis="analysis" />
+              <span v-if="detecting(analysis)" class="phase text-medium-emphasis">
+                {{ analysis.conflict_checks_done }}/{{ analysis.conflict_checks_total }} conflict checks
+              </span>
             </td>
             <td>{{ analysis.extractor }}</td>
             <td class="text-end">{{ analysis.documents_total }}</td>
             <td class="text-end">
-              <span v-if="analysis.sections_failed" class="text-error mr-1">{{ analysis.sections_failed }} failed ·</span>
-              {{ analysis.sections_done }}/{{ analysis.sections_total }}
+              <span class="sections">
+                <template v-if="analysis.sections_failed">
+                  <span class="text-error">{{ analysis.sections_failed }} failed</span>
+                  <span v-if="canRetry(analysis)" class="retry" @click.stop @keydown.enter.stop>
+                    <IconButton
+                      icon="lottie:retry"
+                      :label="`Retry the ${analysis.sections_failed} failed sections, then detect conflicts again`"
+                      :icon-size="ICON_SIZE.outline"
+                      size="x-small"
+                      :disabled="retrying.has(analysis.id)"
+                      @click="retry(analysis)"
+                    />
+                  </span>
+                  <span>·</span>
+                </template>
+                {{ analysis.sections_done }}/{{ analysis.sections_total }}
+              </span>
             </td>
             <td class="text-end">{{ analysis.directives_total }}</td>
             <td>{{ formatDate(analysis.created_at) }}</td>
@@ -99,6 +132,12 @@
       </v-table>
     </v-card-text>
     <RenameProjectDialog v-model:open="renameOpen" :project="project" @renamed="emit('renamed', $event)" />
+    <RedownloadDialog
+      v-if="repository"
+      v-model:open="redownloadOpen"
+      :project="project"
+      @redownloaded="emit('updated', $event)"
+    />
     <ConfirmDialog
       v-model:open="confirmOpen"
       :title="confirmText.title"
@@ -114,21 +153,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { cancelAnalysis, deleteAnalysis } from '@/api/analyses'
+import { cancelAnalysis, deleteAnalysis, retryAnalysis } from '@/api/analyses'
 import { deleteProject, listAnalyses, startAnalysis } from '@/api/projects'
 import { usePolling } from '@/composables/usePolling'
 import AnalysisStatusChip from '@/components/projects/AnalysisStatusChip.vue'
+import RedownloadDialog from '@/components/projects/RedownloadDialog.vue'
 import RenameProjectDialog from '@/components/projects/RenameProjectDialog.vue'
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import { ICON_SIZE } from '@/config/iconSizes'
 import { formatDate, shortenPath } from '@/utils/format'
+import { displayUrl, shortCommit } from '@/utils/repository'
 import { isFinished, type Analysis, type Project } from '@/types/api'
 
 type DeleteTarget = { kind: 'project' } | { kind: 'analysis'; analysis: Analysis }
 
 const props = defineProps<{ project: Project }>()
-const emit = defineEmits<{ deleted: [projectId: number]; renamed: [project: Project] }>()
+const emit = defineEmits<{ deleted: [projectId: number]; renamed: [project: Project]; updated: [project: Project] }>()
 
 const router = useRouter()
 const analyses = ref<Analysis[]>([])
@@ -136,16 +177,19 @@ const error = ref('')
 const starting = ref(false)
 const polling = usePolling(load)
 const renameOpen = ref(false)
+const redownloadOpen = ref(false)
 const confirmOpen = ref(false)
 const deleteTarget = ref<DeleteTarget>({ kind: 'project' })
 const deleting = ref(false)
 const deleteError = ref('')
 const stopping = ref(new Set<number>())
+const retrying = ref(new Set<number>())
 const copied = ref(false)
 const COPIED_RESET_MS = 1500
 let copiedTimer: ReturnType<typeof setTimeout> | undefined
 
 const running = computed(() => analyses.value.some((analysis) => !isFinished(analysis.status)))
+const repository = computed(() => (props.project.source === 'git' ? props.project.repository : undefined))
 const NOT_TOUCHED = 'The agent files on disk are not touched.'
 const confirmText = computed(() => {
   const target = deleteTarget.value
@@ -157,9 +201,12 @@ const confirmText = computed(() => {
     }
   }
   const count = analyses.value.length
+  const counted = `its ${count} ${count === 1 ? 'analysis' : 'analyses'}`
   return {
     title: `Delete project “${props.project.name}”?`,
-    message: `This removes the project and its ${count} ${count === 1 ? 'analysis' : 'analyses'}. ${NOT_TOUCHED}`,
+    message: repository.value
+      ? `This removes the project, ${counted} and the downloaded copy of the repository. The remote repository is not touched.`
+      : `This removes the project and ${counted}. ${NOT_TOUCHED}`,
     action: 'Delete project',
   }
 })
@@ -167,14 +214,14 @@ const confirmText = computed(() => {
 onMounted(load)
 onBeforeUnmount(() => clearTimeout(copiedTimer))
 
-async function copyPath() {
+async function copyLocation() {
   try {
-    await navigator.clipboard.writeText(props.project.root_path)
+    await navigator.clipboard.writeText(repository.value?.url ?? props.project.root_path)
     copied.value = true
     clearTimeout(copiedTimer)
     copiedTimer = setTimeout(() => (copied.value = false), COPIED_RESET_MS)
   } catch (failure) {
-    error.value = `Could not copy the path: ${(failure as Error).message}`
+    error.value = `Could not copy: ${(failure as Error).message}`
   }
 }
 
@@ -213,6 +260,25 @@ async function stop(analysis: Analysis) {
   }
 }
 
+// Once every section is extracted, a running analysis is checking conflicts, which the Sections column does not show.
+function detecting(analysis: Analysis) {
+  return !isFinished(analysis.status) && analysis.conflict_checks_total > 0
+}
+// Matches the backend rule: a retry needs a finished run whose extraction reached every section.
+function canRetry(analysis: Analysis) {
+  return isFinished(analysis.status) && analysis.sections_done === analysis.sections_total
+}
+async function retry(analysis: Analysis) {
+  retrying.value.add(analysis.id)
+  try {
+    await retryAnalysis(analysis.id)
+    await load()
+  } catch (failure) {
+    error.value = (failure as Error).message
+  } finally {
+    retrying.value.delete(analysis.id)
+  }
+}
 function askDelete(target: DeleteTarget) {
   deleteTarget.value = target
   deleteError.value = ''
@@ -276,8 +342,32 @@ function open(analysis: Analysis) {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.75rem;
 }
+.sync-info {
+  margin-left: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.75rem;
+}
+
 .clickable {
   cursor: pointer;
+}
+/* Inline flex keeps the retry button on the text's centre line without growing the row. */
+.sections {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.phase {
+  margin-left: 6px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.retry {
+  display: inline-flex;
+  margin: -4px -2px;
 }
 .actions {
   white-space: nowrap;

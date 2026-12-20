@@ -13,7 +13,9 @@ import { hoverSegment, loadIcon, revealSegment, type LottieData, type Segment } 
 const props = defineProps<{ tag: string; icon?: unknown }>()
 
 // Hovering any of these plays the animation, so the whole control reacts, not just the glyph.
-const TRIGGER_SELECTOR = 'button, a, [role="button"], [role="link"], tr, .v-list-item, .v-chip, .v-field'
+// `data-lottie-trigger` marks custom controls that are none of these, such as a bare search field.
+const TRIGGER_SELECTOR =
+  'button, a, [role="button"], [role="link"], tr, .v-list-item, .v-chip, .v-field, [data-lottie-trigger]'
 
 const host = ref<HTMLSpanElement>()
 let animation: AnimationItem | null = null

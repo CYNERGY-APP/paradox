@@ -1,7 +1,7 @@
 export type AnalysisStatus = 'pending' | 'running' | 'completed' | 'failed' | 'stopped'
 export type DocumentKind = 'core' | 'workflow' | 'skill' | 'other'
 export type Modality = 'MUST' | 'MUST_NOT' | 'SHOULD' | 'SHOULD_NOT' | 'MAY'
-export type GraphView = 'structure' | 'directives'
+export type GraphView = 'structure' | 'flow' | 'directives'
 /** The analysis page shows one of the graph views or the conflict list. */
 export type PageView = GraphView | 'conflicts'
 export type ConflictKind = 'opposing_modality' | 'incompatible_actions' | 'temporal_order' | 'precedence'
@@ -10,11 +10,55 @@ export const CONFLICT_VERDICTS: ConflictVerdict[] = ['conflict', 'possible']
 
 export const MODALITIES: Modality[] = ['MUST', 'MUST_NOT', 'SHOULD', 'SHOULD_NOT', 'MAY']
 
+export type ProjectSource = 'local' | 'git'
+
+/** Where a Git project was cloned from. The token is never sent back. */
+export interface Repository {
+  url: string
+  branch: string
+  /** Empty when the clone follows the remote's default branch. */
+  requested_branch: string
+  commit: string
+  username: string
+  has_credentials: boolean
+  synced_at: string
+}
+
 export interface Project {
   id: number
   name: string
   root_path: string
   created_at: string
+  source: ProjectSource
+  repository?: Repository
+}
+
+/** What a repository connection test reports. */
+export interface RemoteInfo {
+  default_branch: string
+  branch: string
+  commit: string
+}
+
+export interface GitCredentials {
+  username: string
+  token: string
+}
+
+export interface FolderEntry {
+  name: string
+  path: string
+  hidden: boolean
+}
+
+export interface FolderListing {
+  path: string
+  /** Empty at the filesystem root or at the top of an allowed root. */
+  parent: string
+  folders: FolderEntry[]
+  truncated: boolean
+  markdown_files: number
+  shortcuts: string[]
 }
 
 export interface Analysis {

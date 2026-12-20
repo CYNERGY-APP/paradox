@@ -28,7 +28,8 @@ var markdownParser = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser
 type parsedFile struct {
 	doc      domain.ParsedDocument
 	rawLinks []rawLink
-	lines    []string
+	// sourceLines includes front matter, where agents often list the skills they use.
+	sourceLines []string
 }
 
 type rawLink struct {
@@ -59,9 +60,9 @@ func parseFile(relPath string, source []byte) parsedFile {
 		Content:     string(normalized),
 	}
 	return parsedFile{
-		doc:      domain.ParsedDocument{Document: document, Sections: buildSections(lines, headings)},
-		rawLinks: collectLinks(root, index),
-		lines:    lines,
+		doc:         domain.ParsedDocument{Document: document, Sections: buildSections(lines, headings)},
+		rawLinks:    collectLinks(root, index),
+		sourceLines: strings.Split(string(normalized), "\n"),
 	}
 }
 

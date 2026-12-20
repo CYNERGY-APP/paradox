@@ -10,6 +10,9 @@
             >{{ letter.char }}</span></span>
         </router-link>
       </v-app-bar-title>
+      <v-spacer />
+      <div :id="APP_BAR_STATUS_ID" class="mr-4" />
+      <ProjectTrends v-if="analysisId" :analysis-id="analysisId" class="mr-4 d-none d-md-flex" />
     </v-app-bar>
     <v-main>
       <router-view />
@@ -18,7 +21,15 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import logo from '@/assets/icons/logo/plogog.svg'
+import ProjectTrends from '@/components/projects/ProjectTrends.vue'
+import { APP_BAR_STATUS_ID } from '@/config/layout'
+
+const route = useRoute()
+// Trends belong to one project, so they show only on an analysis page.
+const analysisId = computed(() => (route.name === 'analysis' ? Number(route.params.id) || null : null))
 
 const BRAND_REST = 'aradox'
 const NEON_YELLOW = '#fff01f'

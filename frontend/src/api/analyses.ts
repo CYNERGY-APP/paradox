@@ -6,6 +6,8 @@ export const getAnalysis = (id: number) => request<Analysis>(`/analyses/${id}`)
 export const deleteAnalysis = (id: number) => request<null>(`/analyses/${id}`, { method: 'DELETE' })
 
 export const cancelAnalysis = (id: number) => request<null>(`/analyses/${id}/cancel`, { method: 'POST' })
+/** Extracts the failed sections again and reruns conflict detection. Returns the analysis, now running. */
+export const retryAnalysis = (id: number) => request<Analysis>(`/analyses/${id}/retry`, { method: 'POST' })
 
 export const getGraph = (id: number, view: GraphView) =>
   request<GraphElements>(`/analyses/${id}/graph?view=${encodeURIComponent(view)}`)

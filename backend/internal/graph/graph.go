@@ -17,6 +17,8 @@ const (
 	ViewStructure View = "structure"
 	// ViewDirectives shows directives grouped by document, connected through shared terms.
 	ViewDirectives View = "directives"
+	// ViewFlow shows which file refers to which, labelled with the sentence that refers.
+	ViewFlow View = "flow"
 )
 
 const (
@@ -55,16 +57,22 @@ func ParseView(raw string) (View, error) {
 		return ViewStructure, nil
 	case ViewDirectives:
 		return ViewDirectives, nil
+	case ViewFlow:
+		return ViewFlow, nil
 	default:
 		return "", domain.NewValidationError(fmt.Sprintf("unknown graph view %q", raw))
 	}
 }
 
 func Build(view View, input Input) Elements {
-	if view == ViewDirectives {
+	switch view {
+	case ViewDirectives:
 		return buildDirectiveView(input)
+	case ViewFlow:
+		return buildFlowView(input.Structure)
+	default:
+		return buildStructureView(input.Structure)
 	}
-	return buildStructureView(input.Structure)
 }
 
 func buildStructureView(structure domain.Structure) Elements {

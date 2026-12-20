@@ -39,6 +39,11 @@ const (
 	AnalysisStopped   AnalysisStatus = "stopped"
 )
 
+// Finished reports whether no background work runs for an analysis in this status.
+func (s AnalysisStatus) Finished() bool {
+	return s == AnalysisCompleted || s == AnalysisFailed || s == AnalysisStopped
+}
+
 type DocumentKind string
 
 const (
@@ -133,11 +138,58 @@ type Conflict struct {
 	Second            *Directive      `json:"second,omitempty"`
 }
 
+type ProjectSource string
+
+const (
+	// SourceLocal is a folder the user registered; Paradox only reads it.
+	SourceLocal ProjectSource = "local"
+	// SourceGit is a clone Paradox downloaded and manages under its repositories folder.
+	SourceGit ProjectSource = "git"
+)
+
 type Project struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	RootPath  string    `json:"root_path"`
-	CreatedAt time.Time `json:"created_at"`
+	ID         int64         `json:"id"`
+	Name       string        `json:"name"`
+	RootPath   string        `json:"root_path"`
+	CreatedAt  time.Time     `json:"created_at"`
+	Source     ProjectSource `json:"source"`
+	Repository *Repository   `json:"repository,omitempty"`
+}
+
+// Repository describes where a Git project was cloned from. The token is never part of it.
+type Repository struct {
+	URL string `json:"url"`
+	// Branch is the branch that was cloned. RequestedBranch is empty when the remote default was used.
+	Branch          string    `json:"branch"`
+	RequestedBranch string    `json:"requested_branch"`
+	Commit          string    `json:"commit"`
+	Username        string    `json:"username"`
+	HasCredentials  bool      `json:"has_credentials"`
+	SyncedAt        time.Time `json:"synced_at"`
+}
+
+// RepositoryCredentials is the stored login for a Git project, with the token still encrypted.
+type RepositoryCredentials struct {
+	Username       string
+	TokenEncrypted string
+}
+
+// FolderListing is one directory level shown by the folder picker.
+type FolderListing struct {
+	Path string `json:"path"`
+	// Parent is empty at the filesystem root or at the top of an allowed root.
+	Parent        string        `json:"parent"`
+	Folders       []FolderEntry `json:"folders"`
+	Truncated     bool          `json:"truncated"`
+	MarkdownFiles int           `json:"markdown_files"`
+	// Shortcuts are starting points: the allowed roots, or the home folder and the filesystem root.
+	Shortcuts []string `json:"shortcuts"`
+}
+
+type FolderEntry struct {
+	Name   string `json:"name"`
+	Path   string `json:"path"`
+	Hidden bool   `json:"hidden"`
 }
 
 // Analysis is one snapshot run over a project's files.
@@ -230,11 +282,35 @@ type Directive struct {
 	Confidence    float64              `json:"confidence"`
 }
 
+// ExternalReference points from a document to a file that is not in the analyzed folder, such as a
+// skill that the runtime copies in at deploy time. References to the same missing file share a Key.
+type ExternalReference struct {
+	ID               int64        `json:"id"`
+	AnalysisID       int64        `json:"analysis_id"`
+	SourceDocumentID int64        `json:"source_document_id"`
+	Key              string       `json:"key"`
+	Name             string       `json:"name"`
+	Kind             DocumentKind `json:"kind"`
+	// Path is the reference as written, e.g. "$WORKSPACE/phase-skills/vpn-connect/SKILL.md".
+	Path string `json:"path"`
+	Line int    `json:"line"`
+}
+
 // ParsedDocument is the ingestion output for one file before it is persisted.
 type ParsedDocument struct {
 	Document Document
 	Sections []ParsedSection
 	Links    []ParsedLink
+	External []ParsedExternalReference
+}
+
+// ParsedExternalReference is an ExternalReference before it is persisted.
+type ParsedExternalReference struct {
+	Key  string
+	Name string
+	Kind DocumentKind
+	Path string
+	Line int
 }
 
 // ParsedSection references its parent by index into ParsedDocument.Sections (-1 for none).
@@ -255,4 +331,5 @@ type Structure struct {
 	Documents []Document
 	Sections  []Section
 	Links     []DocumentLink
+	External  []ExternalReference
 }

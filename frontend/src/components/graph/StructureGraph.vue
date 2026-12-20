@@ -77,6 +77,9 @@ const CONFLICT_LINE_PX = 2
 const CONFLICT_LINE_PER_COUNT_PX = 0.5
 const MAX_CONFLICT_LINE_PX = 6
 const CONFLICT_BADGE_FONT_PX = 11
+// Extra width of the pointed or selected conflict line.
+const CONFLICT_FOCUS_EXTRA_PX = 2
+const FOCUS_RING_COLOR = '#ffffff'
 
 const KEY_SYMBOL_SIZE = 12
 const KEY_SECTION_SIZE = 8
@@ -115,8 +118,12 @@ let transform: ZoomTransform = zoomIdentity
 let viewTouched = false
 
 let hovered: ForceNode | null = null
+let hoveredConflictId: string | null = null
 let matches: Set<string> | null = null
+// What the highlight is about: a node, or a conflict line. Kept while the highlight fades out.
 let focusNode: ForceNode | null = null
+let focusConflict: ConflictLink | null = null
+let parentOf = new Map<string, string>()
 let fadeLevel = 0
 let drag: { node: ForceNode; startX: number; startY: number; moved: boolean } | null = null
 
@@ -181,8 +188,11 @@ watch(
 function rebuild() {
   const fresh = model.nodes.length === 0
   model = buildForceModel(props.elements, model.byId)
+  parentOf = new Map(model.links.filter((link) => link.type === 'contains').map((link) => [link.target.id, link.source.id]))
   hovered = null
+  hoveredConflictId = null
   focusNode = null
+  focusConflict = null
   applySearch()
   startSimulation(fresh)
 }
@@ -244,15 +254,45 @@ function nodeAt(offsetX: number, offsetY: number): ForceNode | null {
   return best
 }
 
+type Hit = { node: ForceNode; conflict?: never } | { conflict: ConflictLink; node?: never }
+
+// Badges are drawn above the nodes, so they win. Conflict lines cross nodes, so nodes win over lines.
+function hitAt(offsetX: number, offsetY: number): Hit | null {
+  if (!simulation) return null
+  const [x, y] = toWorld(offsetX, offsetY)
+  const { k } = transform
+  const slop = HIT_SLOP_PX / k
+  const conflicts = drawnConflicts().reverse()
+  const badge = conflicts.find(({ link, source, target }) => {
+    const distance = Math.hypot((source.x! + target.x!) / 2 - x, (source.y! + target.y!) / 2 - y)
+    return distance <= badgeRadius(link, k) + slop
+  })
+  if (badge) return { conflict: badge.link }
+  const node = nodeAt(offsetX, offsetY)
+  if (node) return { node }
+  const line = conflicts.find(
+    ({ link, source, target }) => distanceToSegment(x, y, source, target) <= conflictLineWidth(link, k) / 2 + slop,
+  )
+  return line ? { conflict: line.link } : null
+}
+
+function distanceToSegment(x: number, y: number, a: ForceNode, b: ForceNode): number {
+  const dx = b.x! - a.x!
+  const dy = b.y! - a.y!
+  const lengthSquared = dx * dx + dy * dy
+  const t = lengthSquared ? Math.min(Math.max(((x - a.x!) * dx + (y - a.y!) * dy) / lengthSquared, 0), 1) : 0
+  return Math.hypot(a.x! + t * dx - x, a.y! + t * dy - y)
+}
+
 function nodeAtEvent(event: MouseEvent | TouchEvent): ForceNode | null {
   const rect = canvas.value!.getBoundingClientRect()
   const point = 'touches' in event ? event.touches[0] : event
-  return point ? nodeAt(point.clientX - rect.left, point.clientY - rect.top) : null
+  return point ? (hitAt(point.clientX - rect.left, point.clientY - rect.top)?.node ?? null) : null
 }
 
 function onPointerDown(event: PointerEvent) {
   if (event.button !== 0) return
-  const node = nodeAt(event.offsetX, event.offsetY)
+  const node = hitAt(event.offsetX, event.offsetY)?.node
   if (!node) return
   drag = { node, startX: event.offsetX, startY: event.offsetY, moved: false }
   canvas.value!.setPointerCapture(event.pointerId)
@@ -273,10 +313,13 @@ function onPointerMove(event: PointerEvent) {
     requestDraw()
     return
   }
-  const node = nodeAt(event.offsetX, event.offsetY)
-  if (node !== hovered) {
+  const hit = hitAt(event.offsetX, event.offsetY)
+  const node = hit?.node ?? null
+  const conflictId = hit?.conflict?.id ?? null
+  if (node !== hovered || conflictId !== hoveredConflictId) {
     hovered = node
-    setCursor(node ? 'pointer' : '')
+    hoveredConflictId = conflictId
+    setCursor(hit ? 'pointer' : '')
     requestDraw()
   }
 }
@@ -286,7 +329,7 @@ function onPointerUp(event: PointerEvent) {
   const { node, moved } = drag
   drag = null
   if (canvas.value!.hasPointerCapture(event.pointerId)) canvas.value!.releasePointerCapture(event.pointerId)
-  setCursor(hovered ? 'pointer' : '')
+  setCursor(hovered || hoveredConflictId ? 'pointer' : '')
   if (moved) {
     // Released nodes float back into the layout, as in Obsidian.
     node.fx = null
@@ -299,15 +342,18 @@ function onPointerUp(event: PointerEvent) {
 }
 
 function onPointerLeave() {
-  if (drag || !hovered) return
+  if (drag || (!hovered && !hoveredConflictId)) return
   hovered = null
+  hoveredConflictId = null
   setCursor('')
   requestDraw()
 }
 
-// Pans swallow their closing click (d3-zoom), so this only sees real background clicks.
+// Pans swallow their closing click (d3-zoom), so this only sees real clicks. Nodes select on pointerup.
 function onClick(event: MouseEvent) {
-  if (!nodeAt(event.offsetX, event.offsetY)) emit('select', null)
+  const hit = hitAt(event.offsetX, event.offsetY)
+  if (hit?.node) return
+  emit('select', hit?.conflict.id ?? null)
 }
 
 function setCursor(cursor: string) {
@@ -316,6 +362,29 @@ function setCursor(cursor: string) {
 
 function selectedNode(): ForceNode | null {
   return props.selectedId ? (model.byId.get(props.selectedId) ?? null) : null
+}
+
+const conflictById = (id: string | null) => (id ? (props.conflictLinks.find((link) => link.id === id) ?? null) : null)
+
+// Selection wins over hover, and a node wins over a conflict line.
+function currentTarget(): { node: ForceNode | null; conflict: ConflictLink | null } | null {
+  const node = selectedNode()
+  if (node) return { node, conflict: null }
+  const selected = conflictById(props.selectedId)
+  if (selected) return { node: null, conflict: selected }
+  if (hovered) return { node: hovered, conflict: null }
+  const pointed = conflictById(hoveredConflictId)
+  return pointed ? { node: null, conflict: pointed } : null
+}
+
+// A conflict highlights its two files and the sections holding its directives, with the path
+// from each section up to its file so the highlighted links join up.
+function conflictFocusIds(link: ConflictLink): Set<string> {
+  const ids = new Set([link.source, link.target])
+  for (const section of link.sections) {
+    for (let id: string | undefined = section; id && !ids.has(id); id = parentOf.get(id)) ids.add(id)
+  }
+  return ids
 }
 
 // ---------- View ----------
@@ -403,16 +472,22 @@ function requestDraw() {
   if (!frame) frame = requestAnimationFrame(draw)
 }
 
-// Selection wins over hover; the highlight fades in and out instead of snapping.
+// The highlight fades in and out instead of snapping.
 function draw(time: number) {
   frame = 0
-  const target = selectedNode() ?? hovered
-  if (target) focusNode = target
+  const target = currentTarget()
+  if (target) {
+    focusNode = target.node
+    focusConflict = target.conflict
+  }
   const goal = target ? 1 : 0
   const elapsed = lastFrameTime ? time - lastFrameTime : 16
   const step = reducedMotion ? 1 : elapsed / FADE_MS
   fadeLevel = goal > fadeLevel ? Math.min(goal, fadeLevel + step) : Math.max(goal, fadeLevel - step)
-  if (fadeLevel === 0) focusNode = null
+  if (fadeLevel === 0) {
+    focusNode = null
+    focusConflict = null
+  }
   render()
   if (fadeLevel !== goal) {
     lastFrameTime = time
@@ -439,7 +514,13 @@ function render() {
   const visible = (node: ForceNode, margin: number) =>
     node.x! + margin >= left && node.x! - margin <= right && node.y! + margin >= top && node.y! - margin <= bottom
 
-  const focusIds = focusNode ? new Set([focusNode.id, ...(model.neighbors.get(focusNode.id) ?? [])]) : null
+  const focusIds = focusNode
+    ? new Set([focusNode.id, ...(model.neighbors.get(focusNode.id) ?? [])])
+    : focusConflict
+      ? conflictFocusIds(focusConflict)
+      : null
+  // The files and sections of the focused conflict get a ring in the conflict's colour.
+  const marked = focusConflict ? new Set([focusConflict.source, focusConflict.target, ...focusConflict.sections]) : null
   const nodeAlpha = (node: ForceNode) => {
     let alpha = focusIds && !focusIds.has(node.id) ? lerp(1, DIM_ALPHA, fadeLevel) : 1
     if (matches && !matches.has(node.id)) alpha = Math.min(alpha, DIM_ALPHA)
@@ -447,28 +528,48 @@ function render() {
   }
 
   drawLinks(ctx, k, focusIds)
-  drawNodes(ctx, k, nodeAlpha, visible)
+  drawNodes(ctx, k, nodeAlpha, visible, marked)
   drawConflicts(ctx, k)
   drawLabels(ctx, k, focusIds, nodeAlpha, visible)
 }
 
-// Conflicts go above the nodes, so they stay visible in a dense graph. Width grows with the count,
-// and a badge at the midpoint shows how many conflicts the two files have.
-function drawConflicts(ctx: CanvasRenderingContext2D, k: number) {
-  const drawn = props.conflictLinks.flatMap((link) => {
+interface DrawnConflict {
+  link: ConflictLink
+  source: ForceNode
+  target: ForceNode
+}
+
+function drawnConflicts(): DrawnConflict[] {
+  return props.conflictLinks.flatMap((link) => {
     const source = model.byId.get(link.source)
     const target = model.byId.get(link.target)
     return source && target ? [{ link, source, target }] : []
   })
+}
+
+const conflictLineWidth = (link: ConflictLink, k: number) =>
+  Math.min(CONFLICT_LINE_PX + (link.count - 1) * CONFLICT_LINE_PER_COUNT_PX, MAX_CONFLICT_LINE_PX) / Math.max(k, 0.5)
+const badgeRadius = (link: ConflictLink, k: number) => (CONFLICT_BADGE_FONT_PX / k) * (link.count > 9 ? 1.1 : 0.85)
+
+// Conflicts go above the nodes, so they stay visible in a dense graph. Width grows with the count,
+// and a badge at the midpoint shows how many conflicts the two files have.
+function drawConflicts(ctx: CanvasRenderingContext2D, k: number) {
+  const focusedId = focusConflict?.id
+  // The focused conflict is drawn last so no other line covers it.
+  const drawn = drawnConflicts().sort((a, b) => Number(a.link.id === focusedId) - Number(b.link.id === focusedId))
   if (!drawn.length) return
-  const touches = (source: ForceNode, target: ForceNode) =>
-    !focusNode || source === focusNode || target === focusNode ? 1 : lerp(1, DIM_ALPHA * 2, fadeLevel)
+  const dimmed = lerp(1, DIM_ALPHA * 2, fadeLevel)
+  const emphasis = ({ link, source, target }: DrawnConflict) => {
+    if (focusConflict) return link.id === focusedId ? 1 : dimmed
+    return !focusNode || source === focusNode || target === focusNode ? 1 : dimmed
+  }
   ctx.lineCap = 'round'
-  for (const { link, source, target } of drawn) {
-    ctx.globalAlpha = 0.9 * touches(source, target)
+  for (const item of drawn) {
+    const { link, source, target } = item
+    const focused = link.id === focusedId
+    ctx.globalAlpha = 0.9 * emphasis(item)
     ctx.strokeStyle = CONFLICT_COLORS[link.verdict]
-    const widthPx = Math.min(CONFLICT_LINE_PX + (link.count - 1) * CONFLICT_LINE_PER_COUNT_PX, MAX_CONFLICT_LINE_PX)
-    ctx.lineWidth = widthPx / Math.max(k, 0.5)
+    ctx.lineWidth = conflictLineWidth(link, k) + (focused ? (CONFLICT_FOCUS_EXTRA_PX * fadeLevel) / Math.max(k, 0.5) : 0)
     ctx.setLineDash(link.verdict === 'possible' ? [6 / k, 4 / k] : [])
     ctx.beginPath()
     ctx.moveTo(source.x!, source.y!)
@@ -480,15 +581,20 @@ function drawConflicts(ctx: CanvasRenderingContext2D, k: number) {
   ctx.font = `600 ${size}px ${fontFamily}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  for (const { link, source, target } of drawn) {
+  for (const item of drawn) {
+    const { link, source, target } = item
     const x = (source.x! + target.x!) / 2
     const y = (source.y! + target.y!) / 2
-    const radius = size * (link.count > 9 ? 1.1 : 0.85)
-    ctx.globalAlpha = touches(source, target)
+    ctx.globalAlpha = emphasis(item)
     ctx.beginPath()
-    ctx.arc(x, y, radius, 0, 2 * Math.PI)
+    ctx.arc(x, y, badgeRadius(link, k), 0, 2 * Math.PI)
     ctx.fillStyle = CONFLICT_COLORS[link.verdict]
     ctx.fill()
+    if (link.id === focusedId) {
+      ctx.lineWidth = 1.5 / k
+      ctx.strokeStyle = FOCUS_RING_COLOR
+      ctx.stroke()
+    }
     ctx.fillStyle = CANVAS_BACKGROUND
     ctx.fillText(String(link.count), x, y + size * 0.05)
   }
@@ -507,7 +613,10 @@ interface LinkStyle {
 function drawLinks(ctx: CanvasRenderingContext2D, k: number, focusIds: Set<string> | null) {
   const groups = new Map<string, { style: LinkStyle; links: ForceLink[] }>()
   for (const link of model.links) {
-    const touchesFocus = focusNode !== null && (link.source === focusNode || link.target === focusNode)
+    // A conflict highlights the links inside its focus set: each conflicting section's path to its file.
+    const touchesFocus = focusNode
+      ? link.source === focusNode || link.target === focusNode
+      : !!focusIds?.has(link.source.id) && focusIds.has(link.target.id)
     let alpha = focusIds && !touchesFocus ? lerp(1, DIM_ALPHA, fadeLevel) : 1
     if (matches && !matches.has(link.source.id) && !matches.has(link.target.id)) alpha = Math.min(alpha, DIM_ALPHA)
     const style: LinkStyle = {
@@ -570,6 +679,7 @@ function drawNodes(
   k: number,
   nodeAlpha: (node: ForceNode) => number,
   visible: (node: ForceNode, margin: number) => boolean,
+  marked: Set<string> | null,
 ) {
   for (const node of model.nodes) {
     if (!visible(node, node.radius) || node === focusNode) continue
@@ -578,7 +688,11 @@ function drawNodes(
     ctx.fillStyle = node.color
     ctx.fill()
     const matched = matches?.has(node.id)
-    if (node.hasError || matched) {
+    if (marked?.has(node.id) && focusConflict) {
+      ctx.lineWidth = Math.max(2, 2 / k) * fadeLevel
+      ctx.strokeStyle = CONFLICT_COLORS[focusConflict.verdict]
+      ctx.stroke()
+    } else if (node.hasError || matched) {
       ctx.lineWidth = Math.max(1.5, 1.5 / k)
       ctx.strokeStyle = node.hasError ? ERROR_COLOR : STRUCTURE_ACCENT
       ctx.stroke()

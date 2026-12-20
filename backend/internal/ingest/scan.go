@@ -28,6 +28,11 @@ var skippedDirectories = map[string]bool{"node_modules": true, "vendor": true}
 // READMEs document the agent for humans; the agent does not follow them as instructions.
 var skippedFileNames = map[string]bool{"readme.md": true, "readme.markdown": true}
 
+// IsMarkdown reports whether a file name has a Markdown extension.
+func IsMarkdown(name string) bool {
+	return markdownExtensions[strings.ToLower(filepath.Ext(name))]
+}
+
 // Scan parses every Markdown file under root and resolves links between them.
 func Scan(root string, limits Limits) ([]domain.ParsedDocument, error) {
 	relPaths, err := collectMarkdownFiles(root, limits)

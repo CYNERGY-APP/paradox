@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -109,6 +110,49 @@ func scanAnalysis(row rowScanner) (domain.Analysis, error) {
 		analysis.FinishedAt = &parsed
 	}
 	return analysis, nil
+}
+
+// BeginRetry moves a finished analysis back to running so its failed sections can be extracted again.
+// In one transaction it deletes the directives of every section that has an extraction error (their
+// conflicts cascade), clears those errors, uncounts the sections' chunks and recounts the directives.
+// retriedChunks is how many extraction chunks those sections have.
+func (s *Store) BeginRetry(ctx context.Context, id int64, retriedChunks int) (domain.Analysis, error) {
+	err := s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM directives WHERE section_id IN
+				(SELECT id FROM sections WHERE analysis_id = ? AND extraction_error != '')`, id); err != nil {
+			return fmt.Errorf("delete directives of failed sections: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE sections SET extraction_error = '' WHERE analysis_id = ? AND extraction_error != ''`, id); err != nil {
+			return fmt.Errorf("clear section errors: %w", err)
+		}
+		result, err := tx.ExecContext(ctx,
+			`UPDATE analyses SET status = ?, error = '', finished_at = NULL, sections_done = sections_done - ?,
+				sections_failed = 0, directives_total = (SELECT COUNT(*) FROM directives WHERE analysis_id = ?)
+			 WHERE id = ? AND status IN (?, ?, ?)`,
+			domain.AnalysisRunning, retriedChunks, id, id,
+			domain.AnalysisCompleted, domain.AnalysisFailed, domain.AnalysisStopped)
+		if err != nil {
+			return fmt.Errorf("restart analysis %d: %w", id, err)
+		}
+		if updated, err := result.RowsAffected(); err != nil || updated == 0 {
+			return cmp.Or(err, domain.NewConflictError("the analysis is already running"))
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.Analysis{}, err
+	}
+	return s.GetAnalysis(ctx, id)
+}
+
+// DeleteConflicts removes every conflict of an analysis, before detection runs again.
+func (s *Store) DeleteConflicts(ctx context.Context, analysisID int64) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM conflicts WHERE analysis_id = ?`, analysisID); err != nil {
+		return fmt.Errorf("delete conflicts of analysis %d: %w", analysisID, err)
+	}
+	return nil
 }
 
 // DeleteAnalysis removes a finished analysis; foreign keys cascade to its documents and directives.

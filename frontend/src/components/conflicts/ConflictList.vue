@@ -45,69 +45,13 @@
           <span>{{ group.secondPath }}</span>
           <span class="text-medium-emphasis ml-2">· {{ group.items.length }}</span>
         </h2>
-        <article
+        <ConflictCard
           v-for="conflict in group.items"
           :key="conflict.id"
-          class="card mb-3"
-          :class="conflict.verdict"
-          :aria-label="cardLabel(conflict)"
-        >
-          <div class="card-header mb-3">
-            <v-chip size="small" variant="flat" :color="VERDICT_STYLE[conflict.verdict].color">
-              {{ VERDICT_STYLE[conflict.verdict].label }}
-            </v-chip>
-            <v-chip size="small" variant="outlined">{{ KIND_LABELS[conflict.kind] }}</v-chip>
-            <span class="text-caption text-medium-emphasis">Confidence {{ conflict.confidence.toFixed(2) }}</span>
-            <v-menu location="bottom end">
-              <template #activator="{ props: menu }">
-                <v-btn
-                  v-bind="menu"
-                  size="small"
-                  variant="tonal"
-                  color="primary"
-                  prepend-icon="lottie:network"
-                  append-icon="mdi-menu-down"
-                  class="show-button"
-                >
-                  Show in graph
-                </v-btn>
-              </template>
-              <v-list density="compact" aria-label="Open a directive in the graph">
-                <v-list-item
-                  v-for="side in sides(conflict)"
-                  :key="side.id"
-                  :title="`${side.document_path}:${side.line_start}`"
-                  :subtitle="MODALITY_STYLE[side.modality].label"
-                  @click="emit('open', side)"
-                >
-                  <template #prepend>
-                    <GraphSymbol
-                      :shape="MODALITY_STYLE[side.modality].shape"
-                      :color="MODALITY_STYLE[side.modality].color"
-                      class="mr-3"
-                    />
-                  </template>
-                </v-list-item>
-              </v-list>
-            </v-menu>
-          </div>
-          <div class="sides">
-            <div v-for="side in sides(conflict)" :key="side.id" class="side">
-              <div class="d-flex align-center ga-2 mb-1">
-                <GraphSymbol :shape="MODALITY_STYLE[side.modality].shape" :color="MODALITY_STYLE[side.modality].color" />
-                <span class="text-body-2 font-weight-medium">{{ MODALITY_STYLE[side.modality].label }}</span>
-                <span class="text-caption text-medium-emphasis location">
-                  {{ side.document_path }}:{{ side.line_start }}
-                </span>
-              </div>
-              <blockquote class="quote">{{ side.quote }}</blockquote>
-            </div>
-          </div>
-          <p v-if="conflict.explanation" class="text-body-2 mt-3">{{ conflict.explanation }}</p>
-          <p v-if="conflict.resolution" class="resolution text-body-2 mt-2">
-            <span class="font-weight-medium">Resolution:</span> {{ conflict.resolution }}
-          </p>
-        </article>
+          :conflict="conflict"
+          class="mb-3"
+          @open="emit('open', $event)"
+        />
       </section>
     </div>
   </div>
@@ -115,14 +59,14 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import GraphSymbol from '@/components/ui/GraphSymbol.vue'
-import { MODALITY_STYLE } from '@/lib/graphStyle'
+import ConflictCard from '@/components/conflicts/ConflictCard.vue'
+import { CONFLICT_VERDICT_STYLE as VERDICT_STYLE } from '@/lib/graphStyle'
+import { conflictSides as sides } from '@/utils/conflicts'
 import {
   CONFLICT_VERDICTS,
   isFinished,
   type Analysis,
   type Conflict,
-  type ConflictKind,
   type ConflictVerdict,
   type Directive,
 } from '@/types/api'
@@ -131,17 +75,6 @@ const props = defineProps<{ analysis: Analysis | null; conflicts: Conflict[]; qu
 const emit = defineEmits<{ open: [directive: Directive] }>()
 
 const RULE_DETECTOR = 'rules'
-const VERDICT_STYLE: Record<ConflictVerdict, { label: string; color: string }> = {
-  conflict: { label: 'Conflict', color: 'error' },
-  possible: { label: 'Possible conflict', color: 'warning' },
-}
-const KIND_LABELS: Record<ConflictKind, string> = {
-  opposing_modality: 'Opposite rules',
-  incompatible_actions: 'Incompatible actions',
-  temporal_order: 'Order or timing',
-  precedence: 'Precedence',
-}
-
 const visibleVerdicts = ref<ConflictVerdict[]>([...CONFLICT_VERDICTS])
 
 // Only conflicts whose two directives were returned can be shown side by side.
@@ -210,21 +143,10 @@ const emptyState = computed(() => {
   }
 })
 
-function sides(conflict: Conflict): Directive[] {
-  return [conflict.first!, conflict.second!].sort(
-    (a, b) => a.document_path.localeCompare(b.document_path) || a.line_start - b.line_start,
-  )
-}
-
 function searchText(conflict: Conflict): string {
   return [conflict.explanation, conflict.resolution, ...sides(conflict).flatMap((d) => [d.quote, d.document_path, d.action])]
     .join(' ')
     .toLowerCase()
-}
-
-function cardLabel(conflict: Conflict): string {
-  const [a, b] = sides(conflict)
-  return `${VERDICT_STYLE[conflict.verdict].label} between ${a.document_path} line ${a.line_start} and ${b.document_path} line ${b.line_start}`
 }
 </script>
 
@@ -250,50 +172,5 @@ function cardLabel(conflict: Conflict): string {
   font-size: 0.9375rem;
   font-weight: 600;
   word-break: break-word;
-}
-.card {
-  padding: 12px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-left: 3px solid rgb(var(--v-theme-error));
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
-}
-.card-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-/* Pinned to the card's top-right corner, whatever the header wraps to. */
-.show-button {
-  margin-inline-start: auto;
-}
-.card.possible {
-  border-left-color: rgb(var(--v-theme-warning));
-}
-.sides {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-}
-@media (max-width: 900px) {
-  .sides {
-    grid-template-columns: 1fr;
-  }
-}
-.side {
-  min-width: 0;
-}
-.location {
-  word-break: break-all;
-}
-.quote {
-  border-left: 3px solid rgba(255, 255, 255, 0.3);
-  padding-left: 10px;
-  font-style: italic;
-  word-break: break-word;
-}
-.resolution {
-  opacity: 0.85;
 }
 </style>

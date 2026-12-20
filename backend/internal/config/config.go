@@ -19,6 +19,9 @@ const (
 
 	defaultAddr         = "127.0.0.1:8080"
 	defaultDBPath       = "data/paradox.db"
+	defaultReposDir     = "data/repos"
+	defaultSecretKey    = "data/secret.key"
+	defaultGitTimeout   = 5 * time.Minute
 	defaultLogLevel     = "info"
 	defaultMaxFileBytes = 1 << 20
 	defaultMaxFiles     = 2000
@@ -45,7 +48,11 @@ type Config struct {
 	// AllowedRoots restricts which directories can be registered as projects. Empty means any.
 	AllowedRoots    []string
 	ConflictWorkers int
-	LLM             LLM
+	// ReposDir holds the clones of Git projects. SecretKeyFile holds the key that encrypts their tokens.
+	ReposDir      string
+	SecretKeyFile string
+	GitTimeout    time.Duration
+	LLM           LLM
 }
 
 type LLM struct {
@@ -82,6 +89,14 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	gitTimeout, err := durationEnv("PARADOX_GIT_TIMEOUT", defaultGitTimeout)
+	if err != nil {
+		return Config{}, err
+	}
+	reposDir, err := filepath.Abs(stringEnv("PARADOX_REPOS_DIR", defaultReposDir))
+	if err != nil {
+		return Config{}, fmt.Errorf("PARADOX_REPOS_DIR: %w", err)
+	}
 	return Config{
 		Addr:            stringEnv("PARADOX_ADDR", defaultAddr),
 		DBPath:          stringEnv("PARADOX_DB_PATH", defaultDBPath),
@@ -90,6 +105,9 @@ func Load() (Config, error) {
 		MaxFiles:        maxFiles,
 		AllowedRoots:    roots,
 		ConflictWorkers: conflictWorkers,
+		ReposDir:        reposDir,
+		SecretKeyFile:   stringEnv("PARADOX_SECRET_KEY_FILE", defaultSecretKey),
+		GitTimeout:      gitTimeout,
 		LLM:             llm,
 	}, nil
 }

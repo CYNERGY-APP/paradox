@@ -11,12 +11,18 @@ import (
 	"github.com/CYNERGY-APP/paradox/backend/internal/service"
 )
 
-func NewRouter(projects *service.ProjectService, analyses *service.AnalysisService, logger *slog.Logger) http.Handler {
-	h := &handlers{projects: projects, analyses: analyses, logger: logger}
+func NewRouter(projects *service.ProjectService, analyses *service.AnalysisService, folders *service.FolderService,
+	logger *slog.Logger) http.Handler {
+	h := &handlers{projects: projects, analyses: analyses, folders: folders, logger: logger}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", h.health)
+	mux.HandleFunc("GET /api/folders", h.listFolders)
+	mux.HandleFunc("POST /api/git/test", h.testRemote)
 	mux.HandleFunc("GET /api/projects", h.listProjects)
 	mux.HandleFunc("POST /api/projects", h.createProject)
+	mux.HandleFunc("POST /api/projects/from-git", h.createGitProject)
+	mux.HandleFunc("POST /api/projects/{projectID}/repository/test", h.testProjectRemote)
+	mux.HandleFunc("POST /api/projects/{projectID}/repository/redownload", h.redownloadProject)
 	mux.HandleFunc("GET /api/projects/{projectID}", h.getProject)
 	mux.HandleFunc("PATCH /api/projects/{projectID}", h.renameProject)
 	mux.HandleFunc("DELETE /api/projects/{projectID}", h.deleteProject)
@@ -25,6 +31,7 @@ func NewRouter(projects *service.ProjectService, analyses *service.AnalysisServi
 	mux.HandleFunc("GET /api/analyses/{analysisID}", h.getAnalysis)
 	mux.HandleFunc("DELETE /api/analyses/{analysisID}", h.deleteAnalysis)
 	mux.HandleFunc("POST /api/analyses/{analysisID}/cancel", h.cancelAnalysis)
+	mux.HandleFunc("POST /api/analyses/{analysisID}/retry", h.retryAnalysis)
 	mux.HandleFunc("GET /api/analyses/{analysisID}/graph", h.analysisGraph)
 	mux.HandleFunc("GET /api/analyses/{analysisID}/directives", h.analysisDirectives)
 	mux.HandleFunc("GET /api/analyses/{analysisID}/conflicts", h.analysisConflicts)

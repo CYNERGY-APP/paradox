@@ -15,9 +15,16 @@
       v-if="!loading && !error && !projects.length"
       icon="lottie:network-alt"
       title="No projects yet"
-      text="Register a folder with your agent's Markdown files (SOUL.md, AGENTS.md, workflows, skills) to analyze it."
+      text="Add a folder or a Git repository with your agent's Markdown files (SOUL.md, AGENTS.md, workflows, skills) to analyze it."
     />
-    <ProjectCard v-for="project in projects" :key="project.id" :project="project" @deleted="onDeleted" @renamed="onRenamed" />
+    <ProjectCard
+      v-for="project in projects"
+      :key="project.id"
+      :project="project"
+      @deleted="onDeleted"
+      @renamed="onUpdated"
+      @updated="onUpdated"
+    />
     <CreateProjectDialog v-model:open="dialogOpen" @created="onCreated" />
   </v-container>
 </template>
@@ -51,8 +58,8 @@ function onDeleted(projectId: number) {
   projects.value = projects.value.filter((project) => project.id !== projectId)
 }
 
-function onRenamed(renamed: Project) {
-  projects.value = projects.value.map((project) => (project.id === renamed.id ? renamed : project))
+function onUpdated(updated: Project) {
+  projects.value = projects.value.map((project) => (project.id === updated.id ? updated : project))
 }
 
 function onCreated(project: Project) {

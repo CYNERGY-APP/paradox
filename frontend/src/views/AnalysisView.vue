@@ -1,13 +1,13 @@
 <template>
   <div class="analysis-view">
-    <v-toolbar density="compact" color="surface" class="px-2 toolbar" flat>
+    <div class="crumb-bar bg-surface px-2">
       <IconButton
         icon="lottie:arrow-left"
         :label="backLabel"
         :icon-size="ICON_SIZE.control"
         @click="goUp"
       />
-      <nav aria-label="Breadcrumb" class="crumbs ml-1 mr-3">
+      <nav aria-label="Breadcrumb" class="crumbs ml-1">
         <router-link :to="{ name: 'projects' }" class="crumb-link">{{ project?.name ?? 'Projects' }}</router-link>
         <v-icon icon="lottie:chevron-right" :size="ICON_SIZE.crumb" class="mx-1" aria-hidden="true" />
         <a v-if="focusedFile || focusedFolder" href="#" class="crumb-link" @click.prevent="openFolder(null)">Analysis #{{ id }}</a>
@@ -22,35 +22,60 @@
           <span class="font-weight-medium" aria-current="page">{{ focusedFileName }}</span>
         </template>
       </nav>
-      <AnalysisStatusChip v-if="analysis" :analysis="analysis" />
-      <div v-if="analysis && !isFinished(analysis.status)" class="progress ml-3" role="status">
-        <v-progress-linear :model-value="progress" color="info" height="6" rounded aria-hidden="true" />
-        <div class="text-caption">{{ progressText }}</div>
-      </div>
-      <IconButton
-        v-if="analysis && !isFinished(analysis.status)"
-        icon="lottie:stop"
-        label="Stop analysis"
-        :disabled="stopping"
-        :icon-size="ICON_SIZE.control"
-        class="ml-1"
-        @click="stop"
-      />
+    </div>
+    <v-toolbar density="compact" color="surface" class="px-2 toolbar" flat>
+      <!-- Status and progress sit in the app bar, where there is room; the toolbar keeps the view controls. -->
+      <Teleport defer :to="`#${APP_BAR_STATUS_ID}`">
+        <div v-if="analysis" class="run-status">
+          <AnalysisStatusChip :analysis="analysis" />
+          <div v-if="!isFinished(analysis.status)" class="progress" role="status">
+            <v-progress-linear
+              :model-value="progress"
+              color="info"
+              bg-color="info"
+              :bg-opacity="0.2"
+              height="6"
+              rounded
+              aria-hidden="true"
+            />
+            <div class="progress-caption text-medium-emphasis">{{ progressText }}</div>
+          </div>
+          <IconButton
+            v-if="!isFinished(analysis.status)"
+            icon="lottie:stop"
+            label="Stop analysis"
+            :disabled="stopping"
+            :icon-size="ICON_SIZE.control"
+            @click="stop"
+          />
+        </div>
+      </Teleport>
       <v-spacer />
-      <v-switch
-        v-if="view !== 'conflicts'"
-        v-model="showConflicts"
-        :disabled="!conflicts.length"
-        density="compact"
-        hide-details
-        inset
-        color="error"
-        class="terms-switch flex-grow-0 mr-4"
-      >
-        <template #label><span class="text-body-2 text-no-wrap">Show conflicts</span></template>
-      </v-switch>
+      <template v-if="view !== 'conflicts'">
+        <span id="overlay-label" class="text-body-2 text-medium-emphasis text-no-wrap mr-2">Show</span>
+        <v-radio-group
+          v-model="conflictOverlay"
+          inline
+          density="compact"
+          hide-details
+          color="error"
+          :disabled="!conflicts.length"
+          class="overlay-radios flex-grow-0 mr-4"
+          aria-labelledby="overlay-label"
+        >
+          <v-radio
+            v-for="option in OVERLAY_OPTIONS"
+            :key="option.value"
+            :value="option.value"
+            :disabled="!overlayCounts[option.value]"
+          >
+            <template #label><span class="text-body-2 text-no-wrap">{{ option.label }}</span></template>
+          </v-radio>
+        </v-radio-group>
+      </template>
       <v-btn-toggle v-model="view" mandatory density="compact" variant="outlined" divided class="mr-3" aria-label="Graph view">
         <v-btn value="structure" prepend-icon="lottie:sitemap">Structure</v-btn>
+        <v-btn value="flow" prepend-icon="lottie:arrows-branches">Flow</v-btn>
         <v-btn value="directives" prepend-icon="lottie:network">Directives</v-btn>
         <v-btn value="conflicts" prepend-icon="lottie:warning">
           Conflicts
@@ -124,9 +149,36 @@
       <span class="text-caption text-medium-emphasis">{{ statsText }}</span>
     </div>
 
-    <!-- Navigation lives in the toolbar breadcrumb; this line only explains the current view. -->
+    <!-- Navigation lives in the breadcrumb bar; this line only explains the current view. -->
     <div v-if="view === 'directives'" class="scope px-3">
       <span class="text-caption text-medium-emphasis">{{ focusedFile ? focusText : OVERVIEW_HINT }}</span>
+    </div>
+
+    <div v-if="view === 'flow'" class="scope px-3">
+      <span id="flow-start-label" class="text-body-2 text-medium-emphasis text-no-wrap mr-2">Start from</span>
+      <v-autocomplete
+        v-model="flowStart"
+        :items="flowStartOptions"
+        item-title="label"
+        item-value="id"
+        aria-labelledby="flow-start-label"
+        density="compact"
+        variant="outlined"
+        hide-details
+        auto-select-first
+        class="start-picker flex-grow-0 mr-3"
+      />
+      <v-switch
+        v-model="flowAllPaths"
+        density="compact"
+        hide-details
+        inset
+        color="primary"
+        class="terms-switch flex-grow-0 mr-4"
+      >
+        <template #label><span class="text-body-2 text-no-wrap">Every path</span></template>
+      </v-switch>
+      <span class="text-caption text-medium-emphasis">{{ flowText }}</span>
     </div>
 
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="ma-2">{{ error }}</v-alert>
@@ -174,8 +226,8 @@
           @select="select"
         />
         <GraphLegend
-          v-if="layoutKind === 'focus' && displayed.nodes.length"
-          view="directives"
+          v-if="(layoutKind === 'focus' || layoutKind === 'flow') && displayed.nodes.length"
+          :view="layoutKind === 'flow' ? 'flow' : 'directives'"
           compact
           :conflicts="showConflicts"
           class="canvas-legend"
@@ -185,8 +237,15 @@
         </div>
       </div>
       <aside class="side-panel" aria-label="Analysis details">
+        <ConflictPairDetails
+          v-if="selectedConflictLink"
+          :key="selectedConflictLink.id"
+          :conflicts="selectedLinkConflicts"
+          @open="openDirective"
+          @close="selectedId = null"
+        />
         <NodeDetails
-          v-if="selectedNode"
+          v-else-if="selectedNode"
           :key="selectedNode.id"
           :node="selectedNode"
           :links="selectedLinks"
@@ -196,7 +255,7 @@
         />
         <template v-else>
           <v-tabs v-model="panelTab" density="compact" grow>
-            <v-tab value="outline">{{ view === 'directives' ? 'Directives' : 'Sections' }}</v-tab>
+            <v-tab value="outline">{{ OUTLINE_TAB_LABELS[view] }}</v-tab>
             <v-tab value="overview">Overview</v-tab>
           </v-tabs>
           <v-divider />
@@ -208,6 +267,8 @@
             :query="query ?? ''"
             :selected-id="selectedId"
             :active-document-id="focusedFile?.id ?? null"
+            :directives="directives"
+            :conflicts="conflicts"
             @select="select"
           />
           <AnalysisOverview v-else :analysis="analysis" :directives="directives" :conflicts="conflicts" :view="view" />
@@ -224,6 +285,7 @@ import { cancelAnalysis, getAnalysis, getConflicts, getDirectives, getGraph } fr
 import { getProject } from '@/api/projects'
 import { usePolling } from '@/composables/usePolling'
 import ConflictList from '@/components/conflicts/ConflictList.vue'
+import ConflictPairDetails from '@/components/conflicts/ConflictPairDetails.vue'
 import AnalysisOverview from '@/components/graph/AnalysisOverview.vue'
 import GraphCanvas from '@/components/graph/GraphCanvas.vue'
 import GraphLegend from '@/components/graph/GraphLegend.vue'
@@ -236,15 +298,18 @@ import GraphSymbol from '@/components/ui/GraphSymbol.vue'
 import IconButton from '@/components/ui/IconButton.vue'
 import { MODALITY_STYLE } from '@/lib/graphStyle'
 import { ICON_SIZE } from '@/config/iconSizes'
+import { APP_BAR_STATUS_ID } from '@/config/layout'
 import type { CanvasLayout, LayoutKind } from '@/lib/cytoscape'
 import { buildFileFocus, connectionStats, modalityCounts, nodeLinks } from '@/utils/graph'
 import { directiveConflictLinks, fileConflictLinks, withConflicts } from '@/utils/conflicts'
-import { documentFolders } from '@/utils/radial'
+import { buildFlowView, defaultFlowStart, flowStartOptions as startOptions, flowStats } from '@/utils/flow'
+import { baseFolder, documentFolders, folderContains, folderDisplayName, folderSegmentName } from '@/utils/radial'
 import {
   MODALITIES,
   isFinished,
   type Analysis,
   type Conflict,
+  type ConflictVerdict,
   type Directive,
   type GraphElements,
   type GraphView,
@@ -256,8 +321,28 @@ import {
 const props = defineProps<{ id: number }>()
 
 const DEFAULT_VIEW: GraphView = 'directives'
-const PAGE_VIEWS: PageView[] = ['structure', 'directives', 'conflicts']
+const PAGE_VIEWS: PageView[] = ['structure', 'flow', 'directives', 'conflicts']
+const OUTLINE_TAB_LABELS: Record<PageView, string> = {
+  structure: 'Sections',
+  flow: 'References',
+  directives: 'Directives',
+  conflicts: 'Conflicts',
+}
+const FLOW_HINT = 'Point at a line to read its sentence.'
 const ZOOM_STEP = 1.4
+type ConflictOverlay = 'none' | ConflictVerdict | 'all'
+const OVERLAY_OPTIONS: { value: ConflictOverlay; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: 'conflict', label: 'Conflicts' },
+  { value: 'possible', label: 'Possible' },
+  { value: 'all', label: 'All' },
+]
+const CANVAS_LABELS: Record<LayoutKind, string> = {
+  overview: 'Radial overview of files and their shared terms',
+  focus: 'Directive graph',
+  structure: 'Structure graph',
+  flow: 'Flow graph of which file refers to which',
+}
 const OVERVIEW_HINT =
   'Arcs are files, dots are their directives (larger dots share more terms), and ribbons join files whose ' +
   'directives use the same term. Hover a file to trace it, click to open it. Click a folder band to show only ' +
@@ -294,12 +379,28 @@ const selectedId = computed<string | null>({
 })
 
 // The conflict overlay on the graph views is a URL flag, like the view itself.
-const showConflicts = computed<boolean>({
-  get: () => route.query.conflicts === 'on',
-  set: (value) => updateQuery({ conflicts: value ? 'on' : undefined }),
+// 'on' is the old boolean value, kept so existing links still open with every conflict shown.
+const conflictOverlay = computed<ConflictOverlay>({
+  get: () => {
+    const value = route.query.conflicts
+    if (value === 'on') return 'all'
+    return OVERLAY_OPTIONS.find((option) => option.value === value)?.value ?? 'none'
+  },
+  set: (value) => updateQuery({ conflicts: value === 'none' ? undefined : value }),
 })
-const overlayDirectiveLinks = computed(() => (showConflicts.value ? directiveConflictLinks(conflicts.value) : []))
-const overlayFileLinks = computed(() => (showConflicts.value ? fileConflictLinks(conflicts.value) : []))
+const overlayCounts = computed<Record<ConflictOverlay, number>>(() => {
+  const definite = conflicts.value.filter((c) => c.verdict === 'conflict').length
+  const total = conflicts.value.length
+  return { none: total, conflict: definite, possible: total - definite, all: total }
+})
+const overlayConflicts = computed(() => {
+  const mode = conflictOverlay.value
+  if (mode === 'none') return []
+  return mode === 'all' ? conflicts.value : conflicts.value.filter((c) => c.verdict === mode)
+})
+const showConflicts = computed(() => overlayConflicts.value.length > 0)
+const overlayDirectiveLinks = computed(() => directiveConflictLinks(overlayConflicts.value))
+const overlayFileLinks = computed(() => fileConflictLinks(overlayConflicts.value))
 
 const focusedFileId = computed<string | null>(() => (typeof route.query.file === 'string' ? route.query.file : null))
 // A folder that no longer exists in the graph (stale link, re-run analysis) falls back to all files.
@@ -311,7 +412,7 @@ const focusedFolder = computed<string | null>(() => {
 const folderCrumbs = computed(() => {
   const parts = focusedFolder.value?.split('/') ?? []
   return parts.map((name, i) => ({
-    name,
+    name: folderSegmentName(name),
     path: parts.slice(0, i + 1).join('/'),
     current: i === parts.length - 1 && !focusedFile.value,
   }))
@@ -327,11 +428,12 @@ const focusedFile = computed(() =>
 )
 const focusedFileName = computed(() => {
   const label = String(focusedFile.value?.label ?? '')
-  const prefix = focusedFolder.value ? `${focusedFolder.value}/` : ''
+  const base = baseFolder(focusedFolder.value ?? '')
+  const prefix = base ? `${base}/` : ''
   return prefix && label.startsWith(prefix) ? label.slice(prefix.length) : label
 })
 const backLabel = computed(() => {
-  if (focusedFile.value) return focusedFolder.value ? `Back to ${focusedFolder.value}` : 'Back to all files'
+  if (focusedFile.value) return focusedFolder.value ? `Back to ${folderDisplayName(focusedFolder.value)}` : 'Back to all files'
   if (focusedFolder.value) return 'Up one folder'
   return 'Back to projects'
 })
@@ -341,16 +443,46 @@ const focus = computed(() =>
 )
 const displayed = computed<GraphElements>(() => {
   if (view.value === 'structure') return elements.value
+  if (view.value === 'flow') return flowView.value.elements
   const focused = focus.value?.elements ?? { nodes: [], edges: [] }
   if (!showConflicts.value || !focusedFile.value) return focused
-  return withConflicts(focused, elements.value, conflicts.value, focusedFile.value.id, hiddenModalities.value)
+  return withConflicts(focused, elements.value, overlayConflicts.value, focusedFile.value.id, hiddenModalities.value)
 })
 const layoutKind = computed<LayoutKind>(() => {
   if (view.value === 'structure') return 'structure'
+  if (view.value === 'flow') return 'flow'
   return focusedFile.value ? 'focus' : 'overview'
 })
-// Only reached for a focused file; the overview and structure views have their own components.
-const canvasLayout = computed<CanvasLayout>(() => 'focus')
+// Only reached for the flow view and a focused file; the overview and structure views have their own components.
+const canvasLayout = computed<CanvasLayout>(() => (layoutKind.value === 'flow' ? 'flow' : 'focus'))
+const flowSummary = computed(() => flowStats(elements.value))
+const flowStartOptions = computed(() => startOptions(elements.value))
+// The start file is in the URL like the view, so a link reopens the same flow.
+const flowStart = computed<string | null>({
+  get: () => {
+    const chosen = route.query.start
+    const valid = typeof chosen === 'string' && flowStartOptions.value.some((file) => file.id === chosen)
+    return valid ? chosen : defaultFlowStart(elements.value)
+  },
+  set: (value) => updateQuery({ start: value ?? undefined, node: undefined }),
+})
+// Off: each file once, under the first file that reaches it. On: every reference one step forward.
+const flowAllPaths = computed<boolean>({
+  get: () => route.query.paths === 'all',
+  set: (value) => updateQuery({ paths: value ? 'all' : undefined }),
+})
+const flowView = computed(() =>
+  buildFlowView(elements.value, overlayFileLinks.value, flowStart.value, flowAllPaths.value),
+)
+const flowText = computed(() => {
+  const { depth, ends, notDrawn, unreached, external } = flowView.value.summary
+  const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
+  const parts = [plural(depth, 'step', 'steps'), plural(ends, 'end', 'ends')]
+  if (external) parts.push(`${plural(external, 'file', 'files')} not in this project`)
+  if (notDrawn) parts.push(`${plural(notDrawn, 'reference', 'references')} not drawn`)
+  if (unreached) parts.push(`${plural(unreached, 'file', 'files')} not reached from the start`)
+  return `${parts.join(' · ')}. ${FLOW_HINT}`
+})
 const statsText = computed(
   () =>
     `${stats.value.connectedDirectives} of ${stats.value.totalDirectives} directives share a term · ` +
@@ -365,6 +497,15 @@ const focusText = computed(() => {
   return `${shown} ${shown === 1 ? 'directive shares' : 'directives share'} terms${hidden}`
 })
 const selectedNode = computed(() => elements.value.nodes.find((node) => node.data.id === selectedId.value)?.data ?? null)
+// A conflict line between two files on the structure graph can be selected like a node.
+const selectedConflictLink = computed(() => {
+  const links = { structure: overlayFileLinks.value, flow: flowView.value.conflictLinks }[view.value as 'structure' | 'flow']
+  return links?.find((link) => link.id === selectedId.value) ?? null
+})
+const selectedLinkConflicts = computed(() => {
+  const ids = new Set(selectedConflictLink.value?.conflictIds ?? [])
+  return overlayConflicts.value.filter((conflict) => ids.has(conflict.id))
+})
 const selectedLinks = computed(() => (selectedNode.value ? nodeLinks(elements.value, selectedNode.value) : null))
 const selectedConflicts = computed(() => {
   const directiveId = Number(selectedNode.value?.directive_id)
@@ -382,14 +523,23 @@ const progress = computed(() => {
 const progressText = computed(() =>
   detecting.value
     ? `${analysis.value?.conflict_checks_done}/${analysis.value?.conflict_checks_total} conflict checks`
-    : `${analysis.value?.sections_done}/${analysis.value?.sections_total} sections`,
+    : `${analysis.value?.sections_done}/${analysis.value?.sections_total} sections extracted`,
 )
 const canvasLabel = computed(
   () =>
-    `${layoutKind.value === 'overview' ? 'Radial overview of files and their shared terms' : view.value === 'directives' ? 'Directive graph' : 'Structure graph'}. Use the list in the side panel to browse directives with a keyboard.`,
+    `${CANVAS_LABELS[layoutKind.value]}. Use the list in the side panel to browse directives with a keyboard.`,
 )
 
 const emptyState = computed(() => {
+  if (!loading.value && view.value === 'flow' && elements.value.nodes.length && !flowSummary.value.references) {
+    return {
+      icon: 'lottie:link',
+      title: 'No references between files',
+      text:
+        'No file links to another, names its file, or names a skill as `name` or "name skill". ' +
+        'Each file is shown on its own.',
+    }
+  }
   if (loading.value || view.value !== 'directives' || !analysis.value) return null
   if (focus.value && !displayed.value.nodes.length) {
     return {
@@ -437,7 +587,7 @@ function relayout() {
 // A file outside the current folder drops the folder, so the breadcrumb always contains the file.
 function openFile(fileId: string, nodeId?: string) {
   const label = String(elements.value.nodes.find((node) => node.data.id === fileId)?.data.label ?? '')
-  const keepFolder = !!focusedFolder.value && label.startsWith(`${focusedFolder.value}/`)
+  const keepFolder = !!focusedFolder.value && folderContains(focusedFolder.value, label)
   router.push({ query: { ...route.query, file: fileId, node: nodeId, dir: keepFolder ? focusedFolder.value : undefined } })
 }
 
@@ -555,7 +705,12 @@ async function poll() {
   if (!analysis.value) return
   const finished = isFinished(analysis.value.status)
   const tasks: Promise<void>[] = []
-  if (finished || analysis.value.sections_done !== previousSections) tasks.push(loadGraph(), loadDirectives())
+  // The flow graph depends only on the files, which are saved before extraction starts.
+  const graphSettled = view.value === 'flow' && elements.value.nodes.length > 0
+  if (finished || analysis.value.sections_done !== previousSections) {
+    tasks.push(loadDirectives())
+    if (!graphSettled) tasks.push(loadGraph())
+  }
   if (finished || analysis.value.conflict_checks_done !== previousChecks) tasks.push(loadConflicts())
   await Promise.all(tasks)
   if (finished) polling.stop()
@@ -568,6 +723,7 @@ async function poll() {
   flex-direction: column;
   height: calc(100vh - 48px);
 }
+.crumb-bar,
 .toolbar,
 .filters {
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
@@ -582,6 +738,16 @@ async function poll() {
 }
 .terms-switch :deep(.v-switch__thumb) {
   background-color: rgb(var(--v-theme-on-surface));
+}
+/* Inline radio groups wrap by default; in the toolbar they must stay on one line. */
+.overlay-radios :deep(.v-selection-control-group--inline) {
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+.crumb-bar {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
 }
 .crumbs {
   display: flex;
@@ -598,11 +764,27 @@ async function poll() {
   opacity: 1;
   text-decoration: underline;
 }
+.run-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
 .progress {
-  width: 160px;
+  width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.progress-caption {
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  white-space: nowrap;
 }
 .search {
   max-width: 220px;
+}
+.start-picker {
+  width: 280px;
 }
 /* Smaller than the toolbar buttons, so the field reads as an input rather than an action. */
 .search :deep(.v-field__prepend-inner .v-icon) {

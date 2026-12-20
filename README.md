@@ -7,10 +7,11 @@ MVP: parsing, graph representation and cross-file conflict detection.
 
 - Ingests a folder of agent Markdown files (SOUL.md, AGENTS.md, workflows, skills).
 - Splits each file into heading sections and resolves cross-file links and mentions.
+- Keeps references to files outside the folder, such as skills copied in at deploy time, and shows them as placeholders in the flow graph.
 - Extracts atomic directives (actor, modality, action, conditions, exceptions, temporal constraints) with a pluggable extractor.
 - Stores every run as a snapshot in SQLite.
 - Finds directives in one file that contradict directives in another file.
-- Shows a structure graph, a directive graph and a conflict list in the browser.
+- Shows a structure graph, a flow graph of which file refers to which, a directive graph and a conflict list in the browser.
 
 Cycle analysis and a formal solver are the next phase.
 
@@ -46,8 +47,22 @@ make backend     # http://127.0.0.1:8080
 make frontend    # http://localhost:5173 (proxies /api to the backend)
 ```
 
-In the UI, create a project with an absolute folder path, for example
-`<repo>/examples/simple-agent`, then click **Run analysis**.
+In the UI, click **New project** and choose a source:
+
+- **Local folder**: type an absolute path, or click the folder button to browse folders on the backend machine,
+  for example `<repo>/examples/simple-agent`. Paradox only reads the folder.
+- **Git repository**: enter an `https://` URL and an optional branch. For a private repository, turn on
+  **Private repository** and enter a username and access token. **Test connection** / **Test credentials** runs
+  `git ls-remote` without downloading anything. The backend makes a shallow clone under `PARADOX_REPOS_DIR`.
+
+Then click **Run analysis**. On a Git project, the refresh button downloads the repository again (optionally with new
+credentials, which are saved only after the download succeeds). Deleting a Git project also deletes its clone.
+
+Git projects need `git` installed on the backend machine. The token is encrypted with AES-GCM before it is stored,
+using the key in `PARADOX_SECRET_KEY_FILE` (created with mode 0600 on first start). It is never returned by the API
+and never written to the clone's `.git/config`: git receives it as an HTTP header through environment variables,
+scoped to the repository's host. Credential helpers and prompts are disabled, so a test checks only the credentials
+you entered.
 
 ## Configuration
 
@@ -59,6 +74,9 @@ All settings are environment variables (or `backend/.env`). See `backend/.env.te
 | `PARADOX_DB_PATH` | `data/paradox.db` | SQLite file. |
 | `PARADOX_ALLOWED_ROOTS` | empty (any) | Comma-separated folders that projects must be inside. |
 | `PARADOX_MAX_FILE_BYTES` / `PARADOX_MAX_FILES` | 1 MiB / 2000 | Ingestion limits. |
+| `PARADOX_REPOS_DIR` | `data/repos` | Where Git projects are cloned. |
+| `PARADOX_SECRET_KEY_FILE` | `data/secret.key` | Key that encrypts saved Git tokens. Losing it means re-entering tokens. |
+| `PARADOX_GIT_TIMEOUT` | `5m` | Limit for one git command (test or clone). |
 | `PARADOX_LLM_PROVIDER` | `heuristic` | `heuristic`, `anthropic`, `openai` or `deepseek`. |
 | `PARADOX_LLM_MODEL` | none | Required for `anthropic`, `openai` and `deepseek` (for example `deepseek-flash`). |
 | `AI_PROVIDER_API_KEY` | none | API key for the selected provider. Optional for local servers on localhost. |
@@ -128,7 +146,7 @@ Modalities: `MUST`, `MUST_NOT`, `SHOULD`, `SHOULD_NOT`, `MAY`. Temporal relation
 | GET | `/api/projects/{id}` | Project |
 | GET, POST | `/api/projects/{id}/analyses` | List analyses or start one (202, runs in background) |
 | GET | `/api/analyses/{id}` | Status and progress |
-| GET | `/api/analyses/{id}/graph?view=structure\|directives` | Cytoscape elements |
+| GET | `/api/analyses/{id}/graph?view=structure\|flow\|directives` | Cytoscape elements |
 | GET | `/api/analyses/{id}/directives` | Directive list |
 | GET | `/api/analyses/{id}/conflicts` | Conflicts with both directives |
 | GET | `/api/documents/{id}` | Document with content |

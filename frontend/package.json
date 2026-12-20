@@ -18,7 +18,9 @@
     "d3-selection": "^3.0.1",
     "d3-shape": "^3.2.1",
     "d3-zoom": "^3.0.1",
+    "dompurify": "^3.5.1",
     "lottie-web": "^5.13.0",
+    "marked": "^18.4.2",
     "vue": "^3.5.47",
     "vue-router": "^5.6.1",
     "vuetify": "^4.3.6"

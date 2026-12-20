@@ -87,10 +87,10 @@
           v-for="(group, index) in layout.groups"
           :key="group.id"
           class="group"
-          :class="{ dim: !!hoveredFile && !group.fileIds.includes(hoveredFile.id), openable: !!group.path }"
+          :class="{ dim: isGroupDimmed(group), openable: !!group.path }"
           :tabindex="group.path ? 0 : undefined"
           :role="group.path ? 'button' : undefined"
-          :aria-label="group.path ? `${group.title}. Press Enter to show only this folder.` : undefined"
+          :aria-label="group.path ? `${group.title}. Press Enter to ${groupAction(group)}.` : undefined"
           @mouseenter="setHover(group.id)"
           @mouseleave="setHover(null)"
           @focus="setHover(group.id)"
@@ -156,7 +156,7 @@
             :r="end.r + 2"
             :stroke="CONFLICT_COLORS[end.verdict]"
             class="conflict-end"
-            :class="{ dim: !!related && !related.has(end.fileId) }"
+            :class="{ dim: isConflictEndDimmed(end.id) }"
           />
         </g>
 
@@ -165,7 +165,7 @@
             <text y="-30" class="center-kind">Folder</text>
             <text y="-6" class="center-title">{{ hoveredGroup.name }}</text>
             <text y="20" class="center-line">{{ hoveredGroup.fileIds.length }} files · {{ hoveredGroup.directives }} directives</text>
-            <text v-if="hoveredGroup.path" y="40" class="center-hint">Click to show only this folder</text>
+            <text v-if="hoveredGroup.path" y="40" class="center-hint">Click to {{ groupAction(hoveredGroup) }}</text>
           </template>
           <template v-else-if="hoveredFile">
             <text y="-30" class="center-kind">{{ KIND_LABELS[hoveredFile.kind] }}</text>
@@ -176,7 +176,7 @@
             </text>
           </template>
           <template v-else>
-            <text v-if="folder" y="-48" class="center-kind">{{ folder }}</text>
+            <text v-if="folder" y="-48" class="center-kind">{{ folderDisplayName(folder) }}</text>
             <text y="-14" class="center-number">{{ layout.totals.directives }}</text>
             <text y="14" class="center-line">directives in {{ layout.files.length }} files</text>
             <text y="34" class="center-line">{{ layout.totals.crossFileTerms }} terms shared across files</text>
@@ -200,6 +200,8 @@ import type { ConflictLink } from '@/utils/conflicts'
 import { displayLabel, matchesQuery, sourceLocation, type DirectiveGraphOptions } from '@/utils/graph'
 import {
   dotPath,
+  folderDisplayName,
+  isDirect,
   radialLayout,
   type RadialDot,
   type RadialFile,
@@ -360,6 +362,11 @@ watch(
 function openFolder(group: RadialGroup) {
   if (group.path) emit('open-folder', group.path)
 }
+
+// The top-level group is the files outside every subfolder, not a folder of its own.
+function groupAction(group: RadialGroup): string {
+  return group.path && isDirect(group.path) ? 'show only these files' : 'show only this folder'
+}
 // Path and tooltip strings are built once per layout instead of on every hover re-render.
 const dotGroups = computed(() => {
   const groups = new Map<string, { fileId: string; shapes: { dot: RadialDot; path: string; title: string }[] }>()
@@ -379,8 +386,12 @@ const activeFiles = computed(() => {
   if (hoveredGroup.value) return new Set(hoveredGroup.value.fileIds)
   return null
 })
+// Files kept bright: term partners plus conflict partners, so the far end of every lit curve stays visible.
 const related = computed(() => {
-  if (hoveredFile.value) return new Set([hoveredFile.value.id, ...hoveredFile.value.partners])
+  if (hoveredFile.value) {
+    const conflictFiles = activeConflictCurves.value.flatMap((curve) => curve.files)
+    return new Set([hoveredFile.value.id, ...hoveredFile.value.partners, ...conflictFiles])
+  }
   if (hoveredGroup.value) return new Set(hoveredGroup.value.fileIds)
   return null
 })
@@ -395,6 +406,7 @@ interface ConflictCurve {
   path: string
   verdict: ConflictVerdict
   files: [string, string]
+  dots: [string, string]
   title: string
 }
 
@@ -412,6 +424,7 @@ const conflictCurves = computed<ConflictCurve[]>(() => {
       path: `M${a.x},${a.y}Q${(a.x + b.x) / 4},${(a.y + b.y) / 4} ${b.x},${b.y}`,
       verdict: link.verdict,
       files: [a.fileId, b.fileId],
+      dots: [a.id, b.id],
       title: `${label}\n${sourceLocation(a.node)}: ${a.node.quote}\n${sourceLocation(b.node)}: ${b.node.quote}`,
     }]
   })
@@ -431,8 +444,24 @@ const conflictEnds = computed(() => {
   return [...ends.values()]
 })
 
+// Curves that touch the hovered file or folder; empty when nothing is hovered.
+const activeConflictCurves = computed(() => {
+  const files = activeFiles.value
+  return files ? conflictCurves.value.filter((curve) => curve.files.some((file) => files.has(file))) : []
+})
+// Ring ends stay lit only when they belong to a lit curve, not merely to a related file.
+const activeConflictDots = computed(() => new Set(activeConflictCurves.value.flatMap((curve) => curve.dots)))
 function isConflictDimmed(curve: ConflictCurve): boolean {
   return !!activeFiles.value && !curve.files.some((file) => activeFiles.value!.has(file))
+}
+function isConflictEndDimmed(dotId: string): boolean {
+  return !!activeFiles.value && !activeConflictDots.value.has(dotId)
+}
+
+// A folder band fades when the hovered file is not in it, or when another folder is hovered.
+function isGroupDimmed(group: RadialGroup): boolean {
+  if (hoveredFile.value) return !group.fileIds.includes(hoveredFile.value.id)
+  return !!hoveredGroup.value && hoveredGroup.value.id !== group.id
 }
 
 function isDimmed(fileId: string): boolean {
@@ -510,7 +539,11 @@ function dotTitle(dot: RadialDot): string {
 .hit {
   fill: transparent;
 }
+/* The browser's focus box is a rectangle around the whole ring, so it is always off; focus is shown
+   on the band instead. A band that was clicked keeps focus after it stops being a link, so this
+   cannot depend on .openable. */
 .group {
+  outline: none;
   transition: opacity 150ms ease;
 }
 .group.dim {
@@ -524,13 +557,12 @@ function dotTitle(dot: RadialDot): string {
 }
 .group.openable {
   cursor: pointer;
-  outline: none;
 }
 .group:hover .group-band,
-.group:focus-visible .group-band {
+.group.openable:focus-visible .group-band {
   fill-opacity: 1;
 }
-.group:focus-visible .group-band {
+.group.openable:focus-visible .group-band {
   stroke: #fff;
   stroke-width: 2px;
 }
@@ -613,8 +645,9 @@ function dotTitle(dot: RadialDot): string {
   stroke-width: 3px;
   stroke-opacity: 1;
 }
+/* Hundreds of faded curves still add up to a visible haze, so they fade almost out. */
 .conflict.dim {
-  stroke-opacity: 0.06;
+  stroke-opacity: 0.025;
 }
 .conflict-end {
   fill: none;

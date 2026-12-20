@@ -18,9 +18,11 @@ import (
 	"github.com/CYNERGY-APP/paradox/backend/internal/config"
 	"github.com/CYNERGY-APP/paradox/backend/internal/conflict"
 	"github.com/CYNERGY-APP/paradox/backend/internal/extract"
+	"github.com/CYNERGY-APP/paradox/backend/internal/gitrepo"
 	"github.com/CYNERGY-APP/paradox/backend/internal/httpapi"
 	"github.com/CYNERGY-APP/paradox/backend/internal/ingest"
 	"github.com/CYNERGY-APP/paradox/backend/internal/llm"
+	"github.com/CYNERGY-APP/paradox/backend/internal/secret"
 	"github.com/CYNERGY-APP/paradox/backend/internal/service"
 	"github.com/CYNERGY-APP/paradox/backend/internal/store"
 )
@@ -77,11 +79,18 @@ func run() error {
 	}
 	analyses := service.NewAnalysisService(ctx, db, extractor, detector, cfg.ConflictWorkers,
 		ingest.Limits{MaxFileBytes: cfg.MaxFileBytes, MaxFiles: cfg.MaxFiles}, logger)
-	projects := service.NewProjectService(db, cfg.AllowedRoots)
+	secrets, err := secret.LoadOrCreateBox(cfg.SecretKeyFile)
+	if err != nil {
+		return err
+	}
+	projects := service.NewProjectService(db, cfg.AllowedRoots, service.RepositoryConfig{
+		Git: gitrepo.New(cfg.GitTimeout), Secrets: secrets, Dir: cfg.ReposDir,
+	}, logger)
+	folders := service.NewFolderService(cfg.AllowedRoots)
 
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           httpapi.NewRouter(projects, analyses, logger),
+		Handler:           httpapi.NewRouter(projects, analyses, folders, logger),
 		ReadHeaderTimeout: readHeaderTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,

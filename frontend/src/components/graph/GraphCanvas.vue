@@ -4,8 +4,8 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import type { Core, ElementDefinition, NodeSingular } from 'cytoscape'
-import cytoscape, { layoutFor, type CanvasLayout } from '@/lib/cytoscape'
+import type { Core, EdgeSingular, ElementDefinition, NodeSingular } from 'cytoscape'
+import cytoscape, { layoutExcludes, layoutFor, minFitZoom, type CanvasLayout } from '@/lib/cytoscape'
 import { CANVAS_BACKGROUND, graphStyle } from '@/lib/graphStyle'
 import { displayLabel, matchesQuery } from '@/utils/graph'
 import type { GraphElements } from '@/types/api'
@@ -22,8 +22,6 @@ const emit = defineEmits<{ select: [id: string | null] }>()
 
 const MIN_ZOOM = 0.05
 const MAX_ZOOM = 3
-// Keeps labels readable when fitting a large graph; the rest is reachable by panning.
-const MIN_FIT_ZOOM = 0.9
 const FIT_PADDING = 40
 const CENTER_DURATION_MS = 250
 
@@ -42,6 +40,11 @@ onMounted(() => {
     boxSelectionEnabled: false,
   })
   cy.on('tap', 'node', (event) => emit('select', (event.target as NodeSingular).id()))
+  // Hovering a line shows what it stands for; only the flow view styles it.
+  cy.on('mouseover', 'edge', (event) => (event.target as EdgeSingular).addClass('hovered'))
+  cy.on('mouseout', 'edge', (event) => (event.target as EdgeSingular).removeClass('hovered'))
+  // A conflict line between two files opens the conflicts it stands for.
+  cy.on('tap', 'edge.conflict.files', (event) => emit('select', (event.target as EdgeSingular).id()))
   cy.on('tap', (event) => {
     if (event.target === cy) emit('select', null)
   })
@@ -82,18 +85,34 @@ function render() {
 
 function runLayout() {
   if (!cy || cy.elements().empty()) return
-  cy.layout(layoutFor(props.layout)).run()
+  const excluded = layoutExcludes(props.layout)
+  const laidOut = excluded ? cy.elements().not(excluded) : cy.elements()
+  laidOut.layout(layoutFor(props.layout)).run()
   fit()
 }
 
 function fit() {
   if (!cy) return
   cy.fit(undefined, FIT_PADDING)
-  if (cy.zoom() < MIN_FIT_ZOOM) {
-    // Too large to read when fully fitted: zoom to a readable level and start at the top left.
-    cy.zoom(MIN_FIT_ZOOM)
+  // Keeps labels readable when fitting a large graph; the rest is reachable by panning.
+  const floor = minFitZoom(props.layout)
+  if (cy.zoom() < floor) {
+    // Too large to read when fully fitted: zoom to a readable level, centred on the selection
+    // when there is one; a flow opens at its start, on the left edge; anything else at the top left.
+    cy.zoom(floor)
+    const selected = props.selectedId ? cy.getElementById(props.selectedId) : null
+    if (selected?.nonempty()) {
+      cy.center(selected)
+      return
+    }
+    const start = cy.nodes('.start')
+    if (start.nonempty()) {
+      const box = start.boundingBox({})
+      cy.pan({ x: FIT_PADDING - box.x1 * floor, y: cy.height() / 2 - ((box.y1 + box.y2) / 2) * floor })
+      return
+    }
     const box = cy.elements().boundingBox({})
-    cy.pan({ x: FIT_PADDING - box.x1 * MIN_FIT_ZOOM, y: FIT_PADDING - box.y1 * MIN_FIT_ZOOM })
+    cy.pan({ x: FIT_PADDING - box.x1 * floor, y: FIT_PADDING - box.y1 * floor })
   }
 }
 

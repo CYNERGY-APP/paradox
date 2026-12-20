@@ -45,6 +45,20 @@
       </dl>
     </template>
 
+    <template v-else-if="node.type === 'external'">
+      <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+        This file is referred to but is not in the analyzed folder, so Paradox has not read it. Skills are often
+        copied in at deploy time.
+      </v-alert>
+      <dl class="fields mb-4">
+        <dt>Kind</dt>
+        <dd>{{ node.kind }}</dd>
+        <template v-for="(written, index) in externalPaths" :key="written">
+          <dt>{{ index === 0 ? 'Written as' : '' }}</dt>
+          <dd><code class="text-caption">{{ written }}</code></dd>
+        </template>
+      </dl>
+    </template>
     <template v-else-if="node.type === 'section'">
       <v-alert v-if="node.error" type="error" variant="tonal" density="compact" class="mb-3">{{ node.error }}</v-alert>
     </template>
@@ -117,6 +131,7 @@ const TYPE_LABELS: Record<string, string> = {
   section: 'Section',
   action: 'Action',
   predicate: 'Condition',
+  external: 'Not in this project',
 }
 
 // Shared across instances so switching between nodes of one file does not refetch it.
@@ -129,6 +144,7 @@ const sourceError = ref('')
 const modalityStyle = computed(() => MODALITY_STYLE[props.node.modality as Modality])
 const confidence = computed(() => Number(props.node.confidence ?? 0).toFixed(2))
 const metadata = computed(() => (props.node.metadata ?? {}) as Record<string, string>)
+const externalPaths = computed(() => (props.node.paths ?? []) as string[])
 const showIdentifier = computed(() => props.node.type === 'directive' || isTermType(props.node.type))
 
 // Each entry points at the other directive of the conflict, so clicking it opens that file.
