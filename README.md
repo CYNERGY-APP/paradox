@@ -62,16 +62,6 @@ Only the frontend is published, on `127.0.0.1`, and it forwards `/api` to the ba
 
 Local folders to analyse are mounted read-only into the backend at `/projects`. By default this is the repository's `examples` folder, so `examples/simple-agent` appears as `/projects/simple-agent`. Set `PARADOX_PROJECTS_DIR` to mount a different folder, and enter the path as it appears under `/projects` when you create a project.
 
-
-
-
-
-
-
-
-
-
-
 In the UI, click **New project** and choose a source:
 
 - **Local folder**: type an absolute path, or click the folder button to browse folders on the backend machine,
