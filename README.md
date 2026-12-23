@@ -1,4 +1,7 @@
-# paradox
+<p align="center">
+  <img src="docs/images/logo.png" alt="Paradox" width="320">
+</p>
+
 A framework-agnostic, neurosymbolic analysis engine for AI agents. Transforms natural-language instructions, workflows, and skills into semantic logic graphs to detect contradictions, ambiguities, logical conflicts, and behavioral deviations.
 
 ## Status
@@ -14,6 +17,33 @@ MVP: parsing, graph representation and cross-file conflict detection.
 - Shows a structure graph, a flow graph of which file refers to which, a directive graph and a conflict list in the browser.
 
 Cycle analysis and a formal solver are the next phase.
+
+## Screenshots
+
+Click an image to open it at full size.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/conflicts.png"><img src="docs/images/conflicts.png" alt="Conflicts view"></a>
+      <br><sub><b>Conflicts.</b> Rules from two files that cannot both hold, quoted side by side with an explanation.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/structure.png"><img src="docs/images/structure.png" alt="Structure graph"></a>
+      <br><sub><b>Structure.</b> Every file, skill and section of the agent, and the links between them.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/images/directives.png"><img src="docs/images/directives.png" alt="Directive overview"></a>
+      <br><sub><b>Directives.</b> Each file's rules around a ring, with ribbons joining files that use the same term.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/images/flow-drill.png"><img src="docs/images/flow-drill.png" alt="Directive drill-down"></a>
+      <br><sub><b>Drill-down.</b> One action and every directive, in any file, that uses it.</sub>
+    </td>
+  </tr>
+</table>
 
 ## Layout
 
