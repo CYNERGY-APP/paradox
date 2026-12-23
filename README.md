@@ -38,7 +38,7 @@ paradox/
 
 ## Run
 
-Requirements: Go 1.25+ and Node 20+.
+Requirements: Go 1.26+ and Node 20+.
 
 ```bash
 make install

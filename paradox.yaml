@@ -1,0 +1,46 @@
+# Run with: docker compose -f paradox.yaml up --build
+# Then open http://localhost:${PARADOX_WEB_PORT:-8081}
+# Only the frontend is published. The backend's 8080 stays inside the compose network,
+# so it never clashes with anything on the host's 8080 or with the dev server on 5173.
+name: paradox
+
+services:
+  backend:
+    build: ./backend
+    env_file: ./backend/.env
+    environment:
+      # Container paths override any host-specific values in backend/.env.
+      PARADOX_ADDR: 0.0.0.0:8080
+      PARADOX_DB_PATH: /app/data/paradox.db
+      PARADOX_REPOS_DIR: /app/data/repos
+      PARADOX_SECRET_KEY_FILE: /app/data/secret.key
+      PARADOX_ALLOWED_ROOTS: /projects
+    volumes:
+      - paradox-data:/app/data
+      # Local folders to analyse appear under /projects inside the container.
+      - ${PARADOX_PROJECTS_DIR:-./examples}:/projects:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${PARADOX_WEB_PORT:-8081}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  paradox-data:
