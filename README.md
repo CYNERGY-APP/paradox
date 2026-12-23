@@ -77,6 +77,21 @@ make backend     # http://127.0.0.1:8080
 make frontend    # http://localhost:5173 (proxies /api to the backend)
 ```
 
+### Run with Docker Compose
+
+If you have Docker with Compose, you can run paradox without installing Go or Node:
+
+```bash
+cp backend/.env.template backend/.env
+docker compose -f paradox.yaml up --build
+```
+
+Then open http://localhost:8081 (or the port set in `PARADOX_WEB_PORT`).
+
+Only the frontend is published, on `127.0.0.1`, and it forwards `/api` to the backend inside the compose network. Data is kept in the `paradox-data` volume.
+
+Local folders to analyse are mounted read-only into the backend at `/projects`. By default this is the repository's `examples` folder, so `examples/simple-agent` appears as `/projects/simple-agent`. Set `PARADOX_PROJECTS_DIR` to mount a different folder, and enter the path as it appears under `/projects` when you create a project.
+
 In the UI, click **New project** and choose a source:
 
 - **Local folder**: type an absolute path, or click the folder button to browse folders on the backend machine,
