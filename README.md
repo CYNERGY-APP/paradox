@@ -8,7 +8,7 @@ A framework-agnostic, neurosymbolic analysis engine for AI agents. Transforms na
 
 MVP: parsing, graph representation and cross-file conflict detection.
 
-- Ingests a folder of agent Markdown files (SOUL.md, AGENTS.md, workflows, skills).
+- Ingests a folder of agent Markdown files (SOUL.md, AGENTS.md, CLAUDE.md, workflows, skills).
 - Splits each file into heading sections and resolves cross-file links and mentions.
 - Keeps references to files outside the folder, such as skills copied in at deploy time, and shows them as placeholders in the flow graph.
 - Extracts atomic directives (actor, modality, action, conditions, exceptions, temporal constraints) with a pluggable extractor.
